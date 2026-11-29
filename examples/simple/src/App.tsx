@@ -46,7 +46,7 @@ export function App() {
   const rows = useWhoami();
 
   function signOut() {
-    window.location.assign('/oauth/sign_out');
+    window.location.assign('/session/logout');
   }
 
   return (

@@ -19,18 +19,11 @@ events {}
 http {
     include /etc/nginx/conf.d/*.conf;
 
+    js_engine qjs;
+    js_import visage from /etc/nginx/visage/index.js;
     js_import edge_key from /etc/nginx/visage/edge-key.js;
     js_shared_dict_zone zone=edge_key:32k;
     js_set $edge_key edge_key;
-
-    map $http_cookie $app_cookie {
-        default "";
-        "~(?:^|;)[[:blank:]]*(<%~ it.cookie_name %>=[^;]*)" $1;
-    }
-    map $auth_set_cookie $next_app_cookie {
-        default $app_cookie;
-        "~^(<%~ it.cookie_name %>=[^;]*)" $1;
-    }
 
     <%_ if (it.telemetry) { %>
     include http.d/otel.conf;
@@ -43,7 +36,7 @@ http {
     # Configure access log format.
     log_format access_log_format escape=json
         '{"timestamp":"$time_iso8601","http.response.status_code":$status,'
-        '"user.name":"$auth_user","http.request.method":"$request_method",'
+        '"user.name":"$visage_user","http.request.method":"$request_method",'
         '"url.original":"$request_uri"}';
 
     # Allow WebSockets (Vite HMR).
@@ -92,10 +85,6 @@ http {
         allow:allow    0;
         fallback:allow 0;
     }
-    map "$request_method:$http_sec_fetch_mode:$http_sec_fetch_dest" $auth_error_page {
-        default @auth_401;
-        ~^(GET|HEAD):navigate:document$ @auth_redirect;
-    }
 
     <%_ for (const upstream of it.upstreams) { %>
     <%_ if (upstream.http) { %>
@@ -133,6 +122,15 @@ http {
 
         access_log /var/log/nginx/access.log access_log_format;
 
+        <%_ if (server.host === it.appHost) { %>
+        include /etc/nginx/visage/session.conf;
+        set $sign_out_redirect <%~ it.signOutRedirect %>;
+        proxy_set_header X-Auth-Request-Redirect "";
+        <%_ } %>
+        set $public_origin <%~ it.origin %>;
+        set $session_cookie_name <%~ it.cookieName %>;
+        set $oauth2_proxy_origin <%~ it.proxyOrigin %>;
+
         <%_ for (const location of server.locations) { %>
         location <%~ location.path %> {
             <%_ if (it.telemetry) { %>
@@ -153,18 +151,10 @@ http {
 
             <%_ } %>
             <%_ if (location.auth?.enabled) { %>
-            auth_request      /oauth/auth;
-            auth_request_set  $authorization $upstream_http_authorization;
-            auth_request_set  $access_token $upstream_http_x_auth_request_access_token;
-            auth_request_set  $auth_user $upstream_http_x_auth_request_user;
-            <%_ /* Explicit clear when oauth2-proxy sets sub as email header value. */ %>
-            auth_request_set  $auth_email <%~ it.email ? '$upstream_http_x_auth_request_email' : '""' %>;
-            auth_request_set  $auth_set_cookie $upstream_http_set_cookie;
-            <%_ if (location.target !== '/oauth/sign_out') { %>
-            <%_ /* Propagate refreshed session cookie to downstream user agent. */ %>
-            add_header        Set-Cookie $auth_set_cookie;
+            js_access visage.session;
+            <%_ if (location.auth.forward) { %>
+            set $visage_forward <%~ location.auth.forward %>;
             <%_ } %>
-            error_page        401 = $auth_error_page;
             <%_ } %>
             <%_ for (const [header, value] of Object.entries(location.headers)) { %>
             proxy_set_header <%~ header %> <%~ value %>;
@@ -184,21 +174,6 @@ http {
             proxy_pass <%~ location.proxyPass %>;
         }
         <%_ } %>
-
-        location @auth_redirect {
-            <%_ if (it.telemetry) { %>
-            otel_span_name "$request_method @auth_redirect";
-            <%_ } %>
-            add_header Set-Cookie $auth_set_cookie always;
-            return 302 <%~ it.origin %>/oauth/start?rd=<%~ it.origin %>$request_uri;
-        }
-        location @auth_401 {
-            <%_ if (it.telemetry) { %>
-            otel_span_name "$request_method @auth_401";
-            <%_ } %>
-            add_header Set-Cookie $auth_set_cookie always;
-            return 401;
-        }
     }
     <%_ } %>
 }
@@ -227,6 +202,7 @@ function indentHttp(http: string): string {
 function resolveNginxConfig(config: VisageConfig) {
   const origin = `https://${config.app.host}:${config.app.port}`;
   const referer = `~^${origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([/?#]|$)`;
+  const proxy = config.services.oauth2_proxy.upstream!;
   const upstreams = [
     ['app', config.app.upstream, config.app.host] as const,
     ...Object.entries(config.services).flatMap(([name, { upstream, host }]) => {
@@ -242,10 +218,17 @@ function resolveNginxConfig(config: VisageConfig) {
     origin,
     referer,
     telemetry: config.telemetry,
-    email: config.app.client.scopes.includes('email'),
-    cookie_name: JSON.stringify(
-      config.app.cookie.cookie_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-    ).slice(1, -1),
+    appHost: config.app.host,
+    cookieName: JSON.stringify(config.app.cookie.cookie_name),
+    proxyOrigin: `${proxy.scheme}://${proxy.host}:${proxy.port}`,
+    signOutRedirect: config.oidc.end_session_endpoint
+      ? JSON.stringify(
+          config.oidc.end_session_endpoint +
+            (config.oidc.end_session_endpoint.includes('?') ? '&' : '?') +
+            'id_token_hint={id_token}&post_logout_redirect_uri=' +
+            encodeURIComponent(config.app.client.postLogoutRedirectUri),
+        )
+      : '/',
     upstreams: upstreams.map(([name, upstream]) => ({
       name,
       host: upstream.host,

@@ -32,7 +32,7 @@ export function App({ identity }: { identity: Record<string, unknown> }) {
   const csrIdentity = useCsrIdentity();
 
   function signOut() {
-    window.location.assign('/oauth/sign_out');
+    window.location.assign('/session/logout');
   }
 
   return (

@@ -12,7 +12,7 @@ export function App() {
         <button
           onClick={() => {
             void mutate(() => true, undefined, { revalidate: false });
-            window.location.assign('/oauth/sign_out');
+            window.location.assign('/session/logout');
           }}
         >
           Sign out

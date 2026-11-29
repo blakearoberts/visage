@@ -147,8 +147,7 @@ const BaseAppUpstream = {
   headers: {
     Host: '$host',
     [VisageEdgeKeyHeader]: '$edge_key',
-    'X-Auth-Request-User': '$auth_user',
-    'X-Auth-Request-Email': '$auth_email',
+    'X-Auth-Request-User': '$visage_user',
   },
   auth: { enabled: true, forward: false },
   csrf: true,
@@ -214,46 +213,7 @@ const BaseServiceOAuth2Proxy = {
     scheme: 'http',
     port: 4180,
     prefix: '',
-    locations: {
-      '/oauth/': {
-        ws: false,
-        auth: { enabled: false, forward: false },
-        csrf: false,
-        headers: {
-          Cookie: '$http_cookie',
-          'X-Auth-Request-Redirect': '$request_uri',
-        },
-      } satisfies VisageProxyPolicy,
-      '= /oauth/auth': {
-        ws: false,
-        auth: { enabled: false, forward: false },
-        csrf: false,
-        headers: {
-          Cookie: '$app_cookie',
-          'Content-Length': '""',
-        },
-        directives: {
-          internal: [''],
-          proxy_pass_request_body: ['off'],
-        },
-      } satisfies VisageProxyPolicy,
-      '= /oauth/userinfo': {
-        ws: false,
-        auth: { enabled: false, forward: false },
-        csrf: false,
-        headers: {},
-        directives: { return: ['404'] },
-      } satisfies VisageProxyPolicy,
-      '/oauth/sign_out': {
-        ws: false,
-        auth: { enabled: true, forward: false },
-        csrf: false,
-        headers: {
-          Cookie: '$next_app_cookie',
-          'X-Auth-Request-Redirect': '/',
-        },
-      } satisfies VisageProxyPolicy,
-    },
+    locations: false,
   },
 } as const satisfies VisageService;
 
@@ -298,7 +258,6 @@ const DefaultProxyPolicy = {
     'X-Forwarded-Proto': '$scheme',
   },
   directives: {
-    proxy_buffer_size: ['8k'],
     proxy_connect_timeout: ['5s'],
     proxy_read_timeout: ['5s'],
     proxy_send_timeout: ['5s'],
@@ -322,9 +281,10 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
     secret: randomBytes(32).toString('base64url'),
     scopes: ['openid', 'offline_access'],
     public: false,
-    redirectUri: `https://${host}:${port}/oauth/callback`,
+    redirectUri: `https://${host}:${port}/session/callback`,
     postLogoutRedirectUri:
-      `https://${host}:${port}` + ('issuer' in idp ? '/' : '/oauth/start?rd=/'),
+      `https://${host}:${port}` +
+      ('issuer' in idp ? '/' : '/session/login?rd=/'),
     ...options.client,
   } satisfies VisageOAuth2Client;
   const services = Object.fromEntries(
@@ -357,7 +317,7 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
                     secret: randomBytes(32).toString('base64url'),
                     scopes: ['openid', 'offline_access'],
                     public: false,
-                    redirectUri: `https://${service.host ?? host}:${port}/oauth/callback`,
+                    redirectUri: `https://${service.host ?? host}:${port}/session/callback`,
                     postLogoutRedirectUri: `https://${service.host ?? host}:${port}/`,
                     ...client,
                   } satisfies VisageOAuth2Client,
@@ -485,7 +445,16 @@ export function resolveConfig(
     cookie: options.cookie,
     upstream: resolveUpstreamConfig(
       'app',
-      { ...BaseAppUpstream, port: options.appPort },
+      {
+        ...BaseAppUpstream,
+        port: options.appPort,
+        headers: {
+          ...BaseAppUpstream.headers,
+          ...(options.client.scopes.includes('email')
+            ? { 'X-Auth-Request-Email': '$visage_email' }
+            : {}),
+        },
+      },
       'id',
     ),
   };
@@ -603,7 +572,6 @@ function resolveServicesConfig(
   options: ResolvedVisageOptions & { readonly cache: string },
 ): { readonly [name: string]: ResolvedService } {
   const {
-    oidc: { end_session_endpoint },
     services: { dex = {}, nginx = {}, oauth2_proxy = {} },
     telemetry,
   } = options;
@@ -668,29 +636,11 @@ function resolveServicesConfig(
         ...BaseServiceOAuth2Proxy.secrets,
         ...(oauth2_proxy.secrets ?? []),
       ],
-      upstream: oauth2_proxy.upstream || {
+      upstream: {
         ...BaseServiceOAuth2Proxy.upstream,
-        locations: {
-          ...BaseServiceOAuth2Proxy.upstream.locations,
-          '/oauth/sign_out': {
-            ...BaseServiceOAuth2Proxy.upstream.locations['/oauth/sign_out'],
-            headers: {
-              ...BaseServiceOAuth2Proxy.upstream.locations['/oauth/sign_out']
-                .headers,
-              'X-Auth-Request-Redirect':
-                end_session_endpoint === undefined
-                  ? '/'
-                  : JSON.stringify(
-                      end_session_endpoint +
-                        (end_session_endpoint.includes('?') ? '&' : '?') +
-                        'id_token_hint={id_token}&post_logout_redirect_uri=' +
-                        encodeURIComponent(
-                          options.client.postLogoutRedirectUri,
-                        ),
-                    ),
-            },
-          } satisfies VisageProxyPolicy,
-        },
+        ...(typeof oauth2_proxy.upstream === 'object'
+          ? oauth2_proxy.upstream
+          : {}),
       },
     },
     ...(telemetry
@@ -855,11 +805,8 @@ function resolveUpstreamLocationConfig(
     csrf: location.csrf ?? location.auth.enabled,
     headers: {
       ...DefaultProxyPolicy.headers,
-      ...(location.auth.enabled && location.auth.forward === 'id'
-        ? { Authorization: '$authorization' }
-        : {}),
-      ...(location.auth.enabled && location.auth.forward === 'access'
-        ? { Authorization: '"Bearer $access_token"' }
+      ...(location.auth.enabled && location.auth.forward
+        ? { Authorization: '$visage_authorization' }
         : {}),
       ...(ws
         ? {

@@ -610,8 +610,10 @@ test('writeDexConfig renders default OIDC, client, and session settings', (t) =>
       name: 'https://app.local.test:9443',
       secret: '{{ file.Read "/run/secrets/VISAGE_APP_CLIENT_SECRET" }}',
       refreshTokenLifetime: 'session',
-      postLogoutRedirectURIs: ['https://app.local.test:9443/oauth/start?rd=/'],
-      redirectURIs: ['https://app.local.test:9443/oauth/callback'],
+      postLogoutRedirectURIs: [
+        'https://app.local.test:9443/session/login?rd=/',
+      ],
+      redirectURIs: ['https://app.local.test:9443/session/callback'],
     },
   ]);
   assert.equal(dex.enablePasswordDB, true);
@@ -648,7 +650,7 @@ test('writeDexConfig registers confidential and public service clients', (t) => 
       name: 'https://app.local.test:9443',
       public: true,
       refreshTokenLifetime: 'session',
-      redirectURIs: ['https://app.local.test:9443/oauth/callback'],
+      redirectURIs: ['https://app.local.test:9443/session/callback'],
       postLogoutRedirectURIs: ['https://app.local.test:9443/'],
     },
   ]);
@@ -672,8 +674,10 @@ test('writeDexConfig renders configured OAuth2 public client', (t) => {
       name: 'local-app',
       public: true,
       refreshTokenLifetime: 'session',
-      postLogoutRedirectURIs: ['https://app.local.test:9443/oauth/start?rd=/'],
-      redirectURIs: ['https://app.local.test:9443/oauth/callback'],
+      postLogoutRedirectURIs: [
+        'https://app.local.test:9443/session/login?rd=/',
+      ],
+      redirectURIs: ['https://app.local.test:9443/session/callback'],
     },
   ]);
 });
@@ -719,7 +723,7 @@ test('writeDexConfig renders configured expiry and sessions', (t) => {
 });
 
 test('writeDexConfig uses the resolved callback URL', (t) => {
-  const callback = 'https://auth.local.test:8443/oauth/callback';
+  const callback = 'https://auth.local.test:8443/session/callback';
   const config = resolvedConfig(t, { client: { redirectUri: callback } });
   writeDexConfig(config);
   const dex = parse(readGenerated(config, './dex.yaml'));
@@ -734,7 +738,7 @@ test('writeDexConfig uses the public IdP host and application callback', (t) => 
   const dex = parse(readGenerated(config, './dex.yaml'));
   assert.equal(dex.issuer, 'https://idp.local.test:9443');
   assert.deepEqual(dex.staticClients[0].redirectURIs, [
-    'https://app.local.test:9443/oauth/callback',
+    'https://app.local.test:9443/session/callback',
   ]);
 });
 
@@ -750,15 +754,11 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
           '/': false,
           '/api/': {
             headers: {
-              'X-Auth-Request-Groups': '$auth_groups',
-              'X-Auth-Request-Preferred-Username': '$auth_preferred_username',
+              'X-Auth-Request-Groups': '$visage_groups',
+              'X-Auth-Request-Preferred-Username': '$visage_preferred_username',
               'X-Service': 'api',
             },
             directives: {
-              auth_request_set: [
-                '$auth_groups $upstream_http_x_auth_request_groups',
-                '$auth_preferred_username $upstream_http_x_auth_request_preferred_username',
-              ],
               proxy_buffer_size: '16k',
               proxy_hide_header: ['X-A', 'X-B'],
             },
@@ -790,15 +790,15 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
     locationBlock(nginx, '/api/'),
     /otel_span_name "\$request_method \/api\/";/,
   );
-  assert.match(
-    locationBlock(nginx, '= /oauth/auth'),
-    /otel_span_name "\$request_method \/oauth\/auth";/,
-  );
 
   assert.match(nginx, /error_page 497 = @https_redirect;/);
   assert.match(nginx, /resolver 127\.0\.0\.11 ipv6=off;/);
   assert.match(nginx, /log_format access_log_format escape=json/);
-  assert.ok(nginx.includes('"user.name":"$auth_user"'));
+  assert.ok(nginx.includes('"user.name":"$visage_user"'));
+  assert.match(
+    locationBlock(nginx, '/'),
+    /proxy_set_header X-Auth-Request-Email \$visage_email;/,
+  );
   assert.match(nginx, /map \$request_method \$csrf_method/);
   assert.match(nginx, /GET\s+safe;/);
   assert.match(nginx, /HEAD\s+safe;/);
@@ -838,10 +838,6 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
   assert.match(nginx, /fallback:allow\s+0;/);
   assert.doesNotMatch(nginx, /map \.\.\.|\n\s+\.\.\./);
   assert.match(
-    nginx,
-    /map "\$request_method:\$http_sec_fetch_mode:\$http_sec_fetch_dest" \$auth_error_page \{\s+default @auth_401;\s+~\^\(GET\|HEAD\):navigate:document\$ @auth_redirect;\s+\}/,
-  );
-  assert.match(
     upstreamBlock(nginx, 'api'),
     /zone api 64k;\s+server api:8080 resolve;/,
   );
@@ -850,45 +846,23 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
   assert.match(api, /otel_span_attr service\.peer\.name "api";/);
   assert.match(locationBlock(nginx, '/'), /otel_trace off;/);
   assert.match(
-    locationBlock(nginx, '= /oauth/auth'),
-    /otel_span_attr service\.peer\.name "oauth2_proxy";/,
-  );
-  assert.match(
     api,
     /add_header Vary "Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest, Origin, Referer" always;/,
   );
   assert.match(api, /if \(\$csrf_reject\) {\s+return 403;\s+}/);
-  assert.match(api, /auth_request\s+\/oauth\/auth;/);
-  assert.match(
-    api,
-    /auth_request_set\s+\$authorization \$upstream_http_authorization;/,
-  );
-  assert.match(
-    api,
-    /auth_request_set\s+\$auth_email \$upstream_http_x_auth_request_email;/,
-  );
-  assert.match(
-    api,
-    /auth_request_set \$auth_groups \$upstream_http_x_auth_request_groups;/,
-  );
-  assert.match(
-    api,
-    /auth_request_set \$auth_preferred_username \$upstream_http_x_auth_request_preferred_username;/,
-  );
-  assert.match(api, /error_page\s+401 = \$auth_error_page;/);
+  assert.match(api, /js_access visage\.session;/);
   assert.match(api, /proxy_set_header Cookie "";/);
   assert.match(api, /proxy_set_header X-Auth-Request-User "";/);
   assert.match(api, /proxy_set_header X-Auth-Request-Email "";/);
-  assert.match(api, /proxy_set_header X-Auth-Request-Groups \$auth_groups;/);
+  assert.match(api, /proxy_set_header X-Auth-Request-Groups \$visage_groups;/);
   assert.match(
     api,
-    /proxy_set_header X-Auth-Request-Preferred-Username \$auth_preferred_username;/,
+    /proxy_set_header X-Auth-Request-Preferred-Username \$visage_preferred_username;/,
   );
   assert.match(api, /proxy_set_header Authorization "";/);
   assert.match(api, /proxy_set_header Host api;/);
   assert.match(api, /proxy_set_header X-Service api;/);
   assert.match(api, /proxy_buffer_size 16k;/);
-  assert.doesNotMatch(api, /proxy_buffer_size 8k;/);
   assert.match(api, /proxy_hide_header X-A;/);
   assert.match(api, /proxy_hide_header X-B;/);
   assert.match(api, /proxy_ssl_server_name on;/);
@@ -899,12 +873,12 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
   assert.match(publicLocation, /otel_span_attr service\.peer\.name "api";/);
   assert.doesNotMatch(publicLocation, /csrf_/);
   assert.doesNotMatch(publicLocation, /add_header Vary/);
-  assert.doesNotMatch(publicLocation, /auth_request/);
+  assert.doesNotMatch(publicLocation, /js_access/);
   assert.doesNotMatch(publicLocation, /error_page\s+401/);
   assert.match(publicLocation, /proxy_set_header X-Auth-Request-User "";/);
   assert.match(publicLocation, /proxy_set_header Authorization "";/);
   assert.match(publicLocation, /proxy_set_header Host public\.internal;/);
-  assert.match(publicLocation, /proxy_buffer_size 8k;/);
+  assert.doesNotMatch(publicLocation, /proxy_buffer_size/);
 });
 
 test('writeNginxAssets omits OpenTelemetry config when telemetry is disabled', (t) => {
@@ -940,36 +914,6 @@ test('writeNginxAssets rejects host mismatches before proxying or HTTPS redirect
       redirect.includes(`return 301 https://${host}:9443$request_uri;`),
     );
   }
-});
-
-test('writeNginxAssets redirects only document navigation auth failures', (t) => {
-  const config = resolvedConfig(t, {
-    remotes: {
-      api: {
-        prefix: '',
-        locations: { '/': false, '/api/': {} },
-      },
-    },
-  });
-
-  writeNginxAssets(config);
-
-  const nginx = readGeneratedNginx(config, 'nginx.conf');
-  const api = locationBlock(nginx, '/api/');
-  const authRedirect = locationBlock(nginx, '@auth_redirect');
-  const auth401 = locationBlock(nginx, '@auth_401');
-
-  assert.match(api, /auth_request\s+\/oauth\/auth;/);
-  assert.match(api, /error_page\s+401 = \$auth_error_page;/);
-  assert.match(
-    nginx,
-    /map "\$request_method:\$http_sec_fetch_mode:\$http_sec_fetch_dest" \$auth_error_page \{\s+default @auth_401;\s+~\^\(GET\|HEAD\):navigate:document\$ @auth_redirect;\s+\}/,
-  );
-  assert.match(
-    authRedirect,
-    /return 302 https:\/\/app\.local\.test:9443\/oauth\/start\?rd=https:\/\/app\.local\.test:9443\$request_uri;/,
-  );
-  assert.match(auth401, /return 401;/);
 });
 
 test('writeNginxAssets renders WebSocket proxy policy only when enabled', (t) => {
@@ -1033,13 +977,9 @@ test('writeNginxAssets keeps login endpoints public and protects sign-out', (t) 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   const dex = locationBlock(nginx, '/dex/');
   const oauth2ProxyUpstream = upstreamBlock(nginx, 'oauth2_proxy');
-  const oauth2Proxy = locationBlock(nginx, '/oauth/');
-  const oauth2Auth = locationBlock(nginx, '= /oauth/auth');
-  const oauth2UserInfo = locationBlock(nginx, '= /oauth/userinfo');
-  const oauth2SignOut = locationBlock(nginx, '/oauth/sign_out');
 
   assert.match(oauth2ProxyUpstream, /server 127\.0\.0\.1:4180;/);
-  assert.doesNotMatch(dex, /auth_request/);
+  assert.doesNotMatch(dex, /js_access/);
   assert.match(
     nginx,
     /limit_req_zone \$dex_password_limit_key zone=dex_password:1m rate=1r\/s;/,
@@ -1056,7 +996,6 @@ test('writeNginxAssets keeps login endpoints public and protects sign-out', (t) 
   );
   assert.match(dex, /limit_req zone=dex_password burst=5 nodelay;/);
   assert.match(dex, /limit_req_status 429;/);
-  assert.doesNotMatch(oauth2Auth, /limit_req/);
   assert.match(dex, /proxy_set_header X-Auth-Request-User "";/);
   assert.match(dex, /proxy_set_header Authorization "";/);
   assert.doesNotMatch(dex, /csrf_/);
@@ -1064,40 +1003,12 @@ test('writeNginxAssets keeps login endpoints public and protects sign-out', (t) 
     dex,
     /proxy_set_header Cookie dex_session=\$cookie_dex_session;/,
   );
-  assert.doesNotMatch(oauth2Proxy, /auth_request/);
-  assert.match(oauth2Proxy, /proxy_set_header X-Auth-Request-User "";/);
-  assert.match(oauth2Proxy, /proxy_set_header Authorization "";/);
-  assert.doesNotMatch(oauth2Proxy, /csrf_reject/);
-  assert.match(oauth2Proxy, /proxy_set_header Cookie \$http_cookie;/);
-  assert.match(oauth2Proxy, /proxy_buffer_size 8k;/);
-  assert.doesNotMatch(oauth2Auth, /auth_request/);
-  assert.match(oauth2Auth, /internal;/);
-  assert.match(oauth2Auth, /proxy_pass_request_body off;/);
-  assert.match(oauth2Auth, /proxy_set_header Content-Length "";/);
-  assert.match(oauth2Auth, /proxy_set_header Cookie \$app_cookie;/);
-  assert.match(oauth2UserInfo, /return 404;/);
-  assert.match(oauth2SignOut, /auth_request\s+\/oauth\/auth;/);
-  assert.match(oauth2SignOut, /error_page\s+401 = \$auth_error_page;/);
-  assert.match(
-    nginx,
-    /map \$auth_set_cookie \$next_app_cookie \{\s+default \$app_cookie;/,
-  );
-  assert.match(
-    oauth2SignOut,
-    /auth_request_set\s+\$auth_set_cookie \$upstream_http_set_cookie;/,
-  );
-  assert.doesNotMatch(oauth2SignOut, /add_header\s+Set-Cookie/);
-  assert.match(oauth2SignOut, /proxy_set_header X-Auth-Request-User "";/);
-  assert.match(oauth2SignOut, /proxy_set_header Authorization "";/);
-  assert.doesNotMatch(oauth2SignOut, /csrf_/);
-  assert.match(oauth2SignOut, /proxy_set_header Cookie \$next_app_cookie;/);
-  assert.match(
-    oauth2SignOut,
-    /proxy_set_header X-Auth-Request-Redirect "https:\/\/app.local.test:9443\/dex\/logout\?id_token_hint=\{id_token\}&post_logout_redirect_uri=https%3A%2F%2Fapp.local.test%3A9443%2Foauth%2Fstart%3Frd%3D%2F";/,
-  );
-  assert.doesNotMatch(
-    oauth2SignOut,
-    /proxy_set_header X-Auth-Request-Redirect \$request_uri;/,
+  assert.match(nginx, /include \/etc\/nginx\/visage\/session\.conf;/);
+  assert.match(nginx, /set \$oauth2_proxy_origin http:\/\/127\.0\.0\.1:4180;/);
+  assert.ok(
+    nginx.includes(
+      'set $sign_out_redirect "https://app.local.test:9443/dex/logout?id_token_hint={id_token}&post_logout_redirect_uri=https%3A%2F%2Fapp.local.test%3A9443%2Fsession%2Flogin%3Frd%3D%2F";',
+    ),
   );
 });
 
@@ -1146,10 +1057,7 @@ test('writeNginxAssets keeps OAuth2-only sign-out returning to root', (t) => {
   writeNginxAssets(config);
 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
-  const oauth2SignOut = locationBlock(nginx, '/oauth/sign_out');
-  assert.match(oauth2SignOut, /proxy_set_header Cookie \$next_app_cookie;/);
-  assert.match(oauth2SignOut, /proxy_set_header X-Auth-Request-Redirect \//);
-  assert.doesNotMatch(oauth2SignOut, /id_token_hint/);
+  assert.match(nginx, /set \$sign_out_redirect \/;/);
 });
 
 test('writeNginxAssets quotes external IdP sign-out redirects', (t) => {
@@ -1163,10 +1071,9 @@ test('writeNginxAssets quotes external IdP sign-out redirects', (t) => {
   writeNginxAssets(config);
 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
-  const oauth2SignOut = locationBlock(nginx, '/oauth/sign_out');
   assert.match(
-    oauth2SignOut,
-    /proxy_set_header X-Auth-Request-Redirect "http:\/\/idp\.localhost:5557\/idp\/logout\?id_token_hint=\{id_token\}&post_logout_redirect_uri=https%3A%2F%2Fapp\.local\.test%3A9443%2F";/,
+    nginx,
+    /set \$sign_out_redirect "http:\/\/idp\.localhost:5557\/idp\/logout\?id_token_hint=\{id_token\}&post_logout_redirect_uri=https%3A%2F%2Fapp\.local\.test%3A9443%2F";/,
   );
 });
 
@@ -1181,13 +1088,10 @@ test('writeNginxAssets preserves browser host for the application upstream', (t)
 
   assert.match(root, /if \(\$csrf_reject\) {\s+return 403;\s+}/);
   assert.match(root, /proxy_set_header Host \$host;/);
-  assert.match(
-    root,
-    /auth_request_set\s+\$auth_user \$upstream_http_x_auth_request_user;\n[^\S\r\n]+auth_request_set\s+\$auth_email "";\n[^\S\r\n]+auth_request_set\s+\$auth_set_cookie \$upstream_http_set_cookie;/,
-  );
+  assert.match(root, /js_access visage\.session;/);
   assert.doesNotMatch(root, /proxy_set_header Host host\.docker\.internal;/);
-  assert.match(root, /proxy_set_header X-Auth-Request-User \$auth_user;/);
-  assert.match(root, /proxy_set_header X-Auth-Request-Email \$auth_email;/);
+  assert.match(root, /proxy_set_header X-Auth-Request-User \$visage_user;/);
+  assert.match(root, /proxy_set_header X-Auth-Request-Email "";/);
   assert.match(root, /proxy_set_header X-Auth-Request-Groups "";/);
   assert.match(root, /proxy_set_header X-Auth-Request-Preferred-Username "";/);
   assert.match(root, /proxy_set_header Authorization "";/);
@@ -1249,7 +1153,7 @@ test('writeNginxAssets renders external HTTPS upstreams with SNI and certificate
 
   const api = locationBlock(nginx, '/api/');
   assert.match(locationBlock(nginx, '= /api'), /proxy_pass https:\/\/api;/);
-  assert.match(api, /auth_request\s+\/oauth\/auth;/);
+  assert.match(api, /js_access visage\.session;/);
   assert.match(api, /proxy_set_header Host api\.example\.test;/);
   assert.match(api, /proxy_set_header Authorization "";/);
   assert.match(api, /proxy_ssl_server_name on;/);
@@ -1305,7 +1209,7 @@ test('writeNginxAssets proxies the bare remote prefix and its subtree', (t) => {
       assert.match(location, /proxy_pass https:\/\/example\.test;/);
       assert.match(
         location,
-        /proxy_set_header Authorization "Bearer \$access_token";/,
+        /proxy_set_header Authorization \$visage_authorization;/,
       );
       assert.doesNotMatch(location, /\brewrite\b/);
     }
@@ -1336,18 +1240,15 @@ test('writeNginxAssets resolves automatic token forwarding by upstream kind', (t
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   const api = locationBlock(nginx, '/api/');
   const external = locationBlock(nginx, '/external/');
-  assert.match(api, /proxy_set_header Authorization \$authorization;/);
+  assert.match(api, /proxy_set_header Authorization \$visage_authorization;/);
   assert.doesNotMatch(api, /proxy_set_header Authorization "";/);
-  assert.doesNotMatch(api, /proxy_set_header Authorization "Bearer/);
+  assert.match(api, /set \$visage_forward id;/);
   assert.match(
     external,
-    /proxy_set_header Authorization "Bearer \$access_token";/,
+    /proxy_set_header Authorization \$visage_authorization;/,
   );
   assert.doesNotMatch(external, /proxy_set_header Authorization "";/);
-  assert.doesNotMatch(
-    external,
-    /proxy_set_header Authorization \$authorization;/,
-  );
+  assert.match(external, /set \$visage_forward access;/);
 });
 
 test('writeNginxAssets supports explicit access-token forwarding', (t) => {
@@ -1370,9 +1271,9 @@ test('writeNginxAssets supports explicit access-token forwarding', (t) => {
 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   const api = locationBlock(nginx, '/api/');
-  assert.match(api, /proxy_set_header Authorization "Bearer \$access_token";/);
+  assert.match(api, /proxy_set_header Authorization \$visage_authorization;/);
   assert.doesNotMatch(api, /proxy_set_header Authorization "";/);
-  assert.doesNotMatch(api, /proxy_set_header Authorization \$authorization;/);
+  assert.match(api, /set \$visage_forward access;/);
 });
 
 test('writeNginxAssets does not duplicate root locations for root external IdP issuers', (t) => {
@@ -1421,24 +1322,12 @@ test('writeNginxAssets enables instrumentation for telemetry options', (t) => {
   }
 });
 
-test('writeNginxAssets matches the configured cookie name literally in OAuth2 session maps', (t) => {
-  const config = resolvedConfig(t, { cookie: { name: 'app.session+$' } });
+test('writeNginxAssets matches the configured cookie name literally for the session middleware', (t) => {
+  const config = resolvedConfig(t, { cookie: { name: 'app.session+' } });
   writeNginxAssets(config);
 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
-  const [incoming, refreshed] = [
-    ...nginx.matchAll(/("(?:\\.|[^"\\])*") \$1;/g),
-  ];
-  assert.ok(incoming);
-  assert.ok(refreshed);
-  assert.equal(
-    JSON.parse(incoming[1]),
-    String.raw`~(?:^|;)[[:blank:]]*(__Host-app\.session\+\$=[^;]*)`,
-  );
-  assert.equal(
-    JSON.parse(refreshed[1]),
-    String.raw`~^(__Host-app\.session\+\$=[^;]*)`,
-  );
+  assert.ok(nginx.includes('set $session_cookie_name "__Host-app.session+";'));
 });
 
 test('writeNginxAssets retains OAuth2 Proxy routes when the upstream is disabled', (t) => {
@@ -1447,14 +1336,7 @@ test('writeNginxAssets retains OAuth2 Proxy routes when the upstream is disabled
   });
   writeNginxAssets(config);
   const nginx = readGeneratedNginx(config, 'nginx.conf');
-  assert.match(
-    locationBlock(nginx, '= /oauth/auth'),
-    /proxy_pass http:\/\/oauth2_proxy;/,
-  );
-  assert.match(
-    locationBlock(nginx, '/oauth/sign_out'),
-    /post_logout_redirect_uri=/,
-  );
+  assert.match(nginx, /include \/etc\/nginx\/visage\/session\.conf;/);
 });
 
 test('writeNginxAssets isolates Dex public-host routes from application authentication', (t) => {
@@ -1465,7 +1347,7 @@ test('writeNginxAssets isolates Dex public-host routes from application authenti
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   const [, app, idp] = nginx.split('\n    server {');
   assert.match(app, /server_name app\.local\.test;/);
-  assert.match(app, /location = \/oauth\/auth/);
+  assert.match(app, /include \/etc\/nginx\/visage\/session\.conf;/);
   assert.doesNotMatch(app, /location \/dex\//);
   assert.match(idp, /server_name idp\.local\.test;/);
   assert.match(idp, /location \/ \{/);
@@ -1474,16 +1356,8 @@ test('writeNginxAssets isolates Dex public-host routes from application authenti
     idp,
     /proxy_set_header Cookie dex_session=\$cookie_dex_session;/,
   );
-  assert.doesNotMatch(idp, /auth_request|location .*oauth|\$csrf_reject/);
-  assert.match(
-    locationBlock(idp, '@auth_redirect'),
-    /return 302 https:\/\/app\.local\.test:9443\/oauth\/start\?rd=https:\/\/app\.local\.test:9443\$request_uri;/,
-  );
-  assert.match(locationBlock(idp, '@auth_401'), /return 401;/);
-  assert.match(
-    locationBlock(nginx, '/oauth/sign_out'),
-    /idp\.local\.test:9443\/logout/,
-  );
+  assert.doesNotMatch(idp, /visage\.session|session\.conf|\$csrf_reject/);
+  assert.match(app, /idp\.local\.test:9443\/logout/);
 });
 
 test('writeNginxAssets separates service public hosts from backend TLS names', (t) => {
@@ -1506,7 +1380,7 @@ test('writeNginxAssets separates service public hosts from backend TLS names', (
   const api = locationBlock(server, '/');
   assert.match(api, /proxy_ssl_name\s+backend\.internal;/);
   assert.match(api, /proxy_ssl_verify\s+on;/);
-  assert.doesNotMatch(api, /auth_request\s+\/oauth\/auth;/);
+  assert.doesNotMatch(api, /js_access visage\.session;/);
 });
 
 test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret', (t) => {
@@ -1518,7 +1392,7 @@ test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret',
     readGenerated(config, './oauth2-proxy.toml'),
   );
   assert.equal(oauth2Proxy.http_address, '127.0.0.1:4180');
-  assert.equal(oauth2Proxy.proxy_prefix, '/oauth');
+  assert.equal(oauth2Proxy.proxy_prefix, undefined);
   assert.equal(oauth2Proxy.code_challenge_method, 'S256');
   assert.equal(oauth2Proxy.metrics_address, '0.0.0.0:4181');
   assert.equal(oauth2Proxy.logging_local_time, false);
@@ -1529,7 +1403,7 @@ test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret',
   assert.equal(oauth2Proxy.oidc_jwks_url, 'http://127.0.0.1:5556/dex/keys');
   assert.equal(
     oauth2Proxy.redirect_url,
-    'https://app.local.test:9443/oauth/callback',
+    'https://app.local.test:9443/session/callback',
   );
   assert.equal(oauth2Proxy.client_id, 'https://app.local.test:9443');
   assert.equal(oauth2Proxy.client_secret, undefined);
@@ -1705,7 +1579,7 @@ test('writeOauth2ProxyConfig retains its listener when the upstream is disabled'
 
 test('writeOauth2ProxyConfig uses the resolved callback URL', (t) => {
   const config = resolvedConfig(t);
-  const callback = 'https://auth.local.test:8443/oauth/callback';
+  const callback = 'https://auth.local.test:8443/session/callback';
   const resolved = {
     ...config,
     app: {

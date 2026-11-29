@@ -75,7 +75,7 @@ export function SessionLockProvider({ children }: { children: ReactNode }) {
 
 function SessionLock() {
   function signBackIn() {
-    window.open(`/oauth/start?rd=${encodeURIComponent('/?reauth')}`);
+    window.open(`/session/login?rd=${encodeURIComponent('/?reauth')}`);
   }
   return (
     <div

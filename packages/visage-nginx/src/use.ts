@@ -10,7 +10,8 @@ function commit(ctx: Context) {
   put('visage_email', ctx.email);
   put('visage_preferred_username', ctx.preferred_username);
   put('visage_groups', ctx.groups);
-  put('visage_session_cookie', ctx.session?.cookie);
+  put('visage_session_cookie', ctx.session_cookie);
+  put('visage_sign_out_redirect', ctx.sign_out_redirect);
 
   const { credential: { access_token, id_token } = {} } = ctx;
   const forward = ctx.variables.visage_forward;

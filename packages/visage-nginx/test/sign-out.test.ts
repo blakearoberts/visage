@@ -9,9 +9,17 @@ describe('sign_out', () => {
     ({
       headersOut: {},
       variables: { session_cookie_name: 'sess' },
-      session: { cookie: 'sess=next' },
+      session_cookie: 'sess=next',
       ...overrides,
     }) as Context;
+
+  test('redirects to root by default', async () => {
+    const request = TestRequestContext({
+      variables: { end_session_endpoint: '' },
+    });
+    await sign_out(request, async () => {});
+    assert.equal(request.sign_out_redirect, '/');
+  });
 
   test('removes Set-Cookie for session before sign-out', async (t) => {
     const request = TestRequestContext({
@@ -26,7 +34,7 @@ describe('sign_out', () => {
       },
     });
     const next = t.mock.fn(async () => {
-      assert.equal(request.session?.cookie, 'sess=next');
+      assert.equal(request.session_cookie, 'sess=next');
       assert.deepEqual(request.headersOut['Set-Cookie'], [
         'other=next; Path=/',
         'sess-extra=next; Path=/',
@@ -51,7 +59,7 @@ describe('sign_out', () => {
   test('preserve cookies without a session', async (t) => {
     const request = TestRequestContext({
       headersOut: { 'Set-Cookie': ['sess=old'] },
-      session: undefined,
+      session_cookie: undefined,
     });
     const next = t.mock.fn(async () => {});
 

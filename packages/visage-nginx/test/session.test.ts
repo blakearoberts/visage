@@ -74,7 +74,7 @@ describe('session', () => {
     await session(request, next);
 
     assert.equal(next.mock.callCount(), 1);
-    assert.equal(request.session?.cookie, 'sess=current');
+    assert.equal(request.session_cookie, 'sess=current');
     assert.equal(request.status, undefined);
     assert.equal(request.credential?.id_token, 'token');
     assert.equal(request.headersOut['Set-Cookie'], undefined);
@@ -115,7 +115,7 @@ describe('session', () => {
       variables: Variables({ cookie_sess: 'unchanged' }),
     });
     const next = t.mock.fn(async () => {
-      assert.equal(request.session?.cookie, 'sess=unchanged');
+      assert.equal(request.session_cookie, 'sess=unchanged');
     });
 
     await session(request, next);
@@ -145,7 +145,7 @@ describe('session', () => {
     await session(request, next);
 
     assert.equal(next.mock.callCount(), 1);
-    assert.equal(request.session?.cookie, 'sess=next');
+    assert.equal(request.session_cookie, 'sess=next');
     assert.deepEqual(request.headersOut['Set-Cookie'], [
       'sess=next; Secure; Path=/',
     ]);

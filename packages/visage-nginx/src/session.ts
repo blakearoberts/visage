@@ -8,15 +8,13 @@ export async function session(ctx: Context, next: () => Promise<void>) {
   if (!oauth2_proxy_origin) throw new Error('Missing OAuth2 Proxy origin');
 
   const session_cookie = ctx.variables['cookie_' + session_cookie_name];
-  ctx.session = {
-    cookie: session_cookie
-      ? `${session_cookie_name}=${session_cookie}`
-      : undefined,
-  };
+  ctx.session_cookie = session_cookie
+    ? `${session_cookie_name}=${session_cookie}`
+    : undefined;
 
   const response = await ngx.fetch(oauth2_proxy_origin + '/oauth2/auth', {
     headers: {
-      ...(ctx.session.cookie && { Cookie: ctx.session.cookie }),
+      ...(ctx.session_cookie && { Cookie: ctx.session_cookie }),
       'X-Forwarded-Uri': ctx.variables.request_uri,
     },
   });
@@ -26,7 +24,7 @@ export async function session(ctx: Context, next: () => Promise<void>) {
     const renewal = cookies.find((value) =>
       value.startsWith(session_cookie_name + '='),
     );
-    if (renewal) ctx.session.cookie = renewal.split(';', 1)[0];
+    if (renewal) ctx.session_cookie = renewal.split(';', 1)[0];
     ctx.headersOut['Set-Cookie'] = [
       ...(ctx.headersOut['Set-Cookie'] ?? []),
       ...cookies,

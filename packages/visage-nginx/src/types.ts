@@ -16,7 +16,8 @@ export type Context = Omit<NginxHTTPRequest, 'rawVariables' | 'variables'> & {
   email?: string;
   preferred_username?: string;
   groups?: string;
-  session?: { cookie?: string };
+  sign_out_redirect?: string;
+  session_cookie?: string;
 };
 
 export type Middleware = (

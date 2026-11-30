@@ -13,6 +13,14 @@ describe('sign_out', () => {
       ...overrides,
     }) as Context;
 
+  test('redirects to root by default', async () => {
+    const request = TestRequestContext({
+      variables: { end_session_endpoint: '' },
+    });
+    await sign_out(request, async () => {});
+    assert.equal(request.sign_out_redirect, '/');
+  });
+
   test('removes Set-Cookie for session before sign-out', async (t) => {
     const request = TestRequestContext({
       headersOut: {

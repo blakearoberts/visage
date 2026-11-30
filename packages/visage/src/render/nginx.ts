@@ -124,8 +124,10 @@ http {
 
         <%_ if (server.host === it.appHost) { %>
         include /etc/nginx/visage/session.conf;
-        set $sign_out_redirect <%~ it.signOutRedirect %>;
-        proxy_set_header X-Auth-Request-Redirect "";
+        <%_ if (it.endSessionEndpoint) { %>
+        set $end_session_endpoint <%~ it.endSessionEndpoint %>;
+        set $post_logout_redirect_uri <%~ it.postLogoutRedirectUri %>;
+        <%_ } %>
         <%_ } %>
         set $public_origin <%~ it.origin %>;
         set $session_cookie_name <%~ it.cookieName %>;
@@ -221,14 +223,12 @@ function resolveNginxConfig(config: VisageConfig) {
     appHost: config.app.host,
     cookieName: JSON.stringify(config.app.cookie.cookie_name),
     proxyOrigin: `${proxy.scheme}://${proxy.host}:${proxy.port}`,
-    signOutRedirect: config.oidc.end_session_endpoint
-      ? JSON.stringify(
-          config.oidc.end_session_endpoint +
-            (config.oidc.end_session_endpoint.includes('?') ? '&' : '?') +
-            'id_token_hint={id_token}&post_logout_redirect_uri=' +
-            encodeURIComponent(config.app.client.postLogoutRedirectUri),
-        )
-      : '/',
+    endSessionEndpoint:
+      config.oidc.end_session_endpoint &&
+      JSON.stringify(config.oidc.end_session_endpoint),
+    postLogoutRedirectUri: JSON.stringify(
+      config.app.client.postLogoutRedirectUri,
+    ),
     upstreams: upstreams.map(([name, upstream]) => ({
       name,
       host: upstream.host,

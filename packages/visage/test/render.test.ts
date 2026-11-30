@@ -1007,7 +1007,12 @@ test('writeNginxAssets keeps login endpoints public and protects sign-out', (t) 
   assert.match(nginx, /set \$oauth2_proxy_origin http:\/\/127\.0\.0\.1:4180;/);
   assert.ok(
     nginx.includes(
-      'set $sign_out_redirect "https://app.local.test:9443/dex/logout?id_token_hint={id_token}&post_logout_redirect_uri=https%3A%2F%2Fapp.local.test%3A9443%2Fsession%2Flogin%3Frd%3D%2F";',
+      'set $end_session_endpoint "https://app.local.test:9443/dex/logout";',
+    ),
+  );
+  assert.ok(
+    nginx.includes(
+      'set $post_logout_redirect_uri "https://app.local.test:9443/session/login?rd=/";',
     ),
   );
 });
@@ -1057,7 +1062,7 @@ test('writeNginxAssets keeps OAuth2-only sign-out returning to root', (t) => {
   writeNginxAssets(config);
 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
-  assert.match(nginx, /set \$sign_out_redirect \/;/);
+  assert.doesNotMatch(nginx, /set \$end_session_endpoint/);
 });
 
 test('writeNginxAssets quotes external IdP sign-out redirects', (t) => {
@@ -1073,7 +1078,7 @@ test('writeNginxAssets quotes external IdP sign-out redirects', (t) => {
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   assert.match(
     nginx,
-    /set \$sign_out_redirect "http:\/\/idp\.localhost:5557\/idp\/logout\?id_token_hint=\{id_token\}&post_logout_redirect_uri=https%3A%2F%2Fapp\.local\.test%3A9443%2F";/,
+    /set \$end_session_endpoint "http:\/\/idp\.localhost:5557\/idp\/logout";/,
   );
 });
 

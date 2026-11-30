@@ -306,7 +306,7 @@ export type VisageOAuth2Client = {
    * @defaultValue `['openid', 'offline_access']`
    */
   readonly scopes?: readonly string[];
-  /** OIDC callback URL. Defaults to `/oauth/callback` on the client host. */
+  /** OIDC callback URL. Defaults to `/session/callback`. */
   readonly redirectUri?: string;
   /** URL to return to after signing out of the identity provider. */
   readonly postLogoutRedirectUri?: string;
@@ -516,7 +516,7 @@ export type VisageProxyPolicy = {
   /**
    * Additional NGINX location directives. Values may include NGINX variables.
    * String values render once; array values render once per item. These are
-   * merged with Visage's default directives such as `proxy_buffer_size`.
+   * merged with Visage's default directives.
    */
   readonly directives?: {
     readonly [name: string]: string | readonly string[];

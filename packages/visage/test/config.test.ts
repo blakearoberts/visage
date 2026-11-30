@@ -135,7 +135,6 @@ test('resolveConfig enables the managed OpenTelemetry Collector', (t) => {
   assert.deepEqual(
     config.services.otelcol.upstream.locations['/t/'].directives,
     {
-      proxy_buffer_size: ['8k'],
       proxy_connect_timeout: ['5s'],
       proxy_read_timeout: ['5s'],
       proxy_send_timeout: ['5s'],
@@ -429,7 +428,10 @@ test('resolveConfig rejects collisions with built-in services and remotes', (t) 
 
 test('resolveConfig preserves built-in routes when service ports are overridden', (t) => {
   const { config } = resolveForTest(t, {
-    services: { dex: { upstream: { port: 5558 } } },
+    services: {
+      dex: { upstream: { port: 5558 } },
+      oauth2_proxy: { upstream: { port: 4182 } },
+    },
   });
   const dex = config.services.dex.upstream;
   assert.ok(dex);
@@ -450,16 +452,8 @@ test('resolveConfig preserves built-in routes when service ports are overridden'
   const proxy = config.services.oauth2_proxy.upstream;
   assert.ok(proxy);
   assert.equal(proxy.host, '127.0.0.1');
-  assert.equal(proxy.port, 4180);
-  assert.equal(proxy.locations['/oauth/'].auth.enabled, false);
-  assert.equal(proxy.locations['/oauth/'].headers.Cookie, '$http_cookie');
-  assert.equal(proxy.locations['= /oauth/auth'].headers.Cookie, '$app_cookie');
-  assert.deepEqual(proxy.locations['= /oauth/auth'].directives.internal, ['']);
-  assert.equal(proxy.locations['/oauth/sign_out'].auth.enabled, true);
-  assert.match(
-    proxy.locations['/oauth/sign_out'].headers['X-Auth-Request-Redirect'],
-    /id_token_hint=\{id_token\}/,
-  );
+  assert.equal(proxy.port, 4182);
+  assert.deepEqual(proxy.locations, {});
 });
 
 test('resolveConfig uses service upstream configuration for custom and built-in services', (t) => {
@@ -559,7 +553,7 @@ test('resolveConfig inherits upstream proxy policy and permits location override
   assert.deepEqual(api.auth, { enabled: true, forward: 'access' });
   assert.equal(api.csrf, false);
   assert.equal(api.ws, true);
-  assert.equal(api.headers.Authorization, '"Bearer $access_token"');
+  assert.equal(api.headers.Authorization, '$visage_authorization');
   assert.equal(api.headers.Upgrade, '$http_upgrade');
   assert.deepEqual(api.directives.proxy_read_timeout, ['20s']);
 
@@ -585,8 +579,8 @@ test('resolveConfig gives the application root its identity and WebSocket defaul
   assert.equal(root.ws, true);
   assert.equal(root.headers.Authorization, '""');
   assert.equal(root.headers.Host, '$host');
-  assert.equal(root.headers['X-Auth-Request-User'], '$auth_user');
-  assert.equal(root.headers['X-Auth-Request-Email'], '$auth_email');
+  assert.equal(root.headers['X-Auth-Request-User'], '$visage_user');
+  assert.equal(root.headers['X-Auth-Request-Email'], '""');
   assert.equal(root.headers[VisageEdgeKeyHeader], '$edge_key');
   assert.equal(root.headers.Upgrade, '$http_upgrade');
   assert.equal(root.headers.Connection, '$connection_upgrade');
@@ -770,13 +764,6 @@ test('resolveConfig supports external IdP end-session endpoints', (t) => {
     config.oidc.end_session_endpoint,
     'http://idp.localhost:5557/idp/logout',
   );
-  assert.ok(config.services.oauth2_proxy.upstream);
-  assert.equal(
-    config.services.oauth2_proxy.upstream.locations['/oauth/sign_out'].headers[
-      'X-Auth-Request-Redirect'
-    ],
-    '"http://idp.localhost:5557/idp/logout?id_token_hint={id_token}&post_logout_redirect_uri=https%3A%2F%2Fapp.local.test%3A9443%2F"',
-  );
 });
 
 test('resolveConfig uses issuer scheme for external IdP upstream defaults', (t) => {
@@ -895,7 +882,7 @@ test('resolveConfig normalizes remote location policies', (t) => {
     'X-Auth-Request-Email': '""',
     'X-Auth-Request-Groups': '""',
     'X-Auth-Request-Preferred-Username': '""',
-    Authorization: '"Bearer $access_token"',
+    Authorization: '$visage_authorization',
     Host: 'api.internal',
     'X-Real-IP': '$remote_addr',
     'X-Forwarded-For': '$proxy_add_x_forwarded_for',
@@ -916,7 +903,6 @@ test('resolveConfig normalizes remote location policies', (t) => {
   });
   assert.equal(config.remotes.metrics.locations['/metrics/'].csrf, true);
   assert.deepEqual(config.remotes.metrics.locations['/metrics/'].directives, {
-    proxy_buffer_size: ['8k'],
     proxy_connect_timeout: ['5s'],
     proxy_read_timeout: ['5s'],
     proxy_send_timeout: ['5s'],
@@ -999,11 +985,6 @@ test('resolveConfig applies CSRF defaults and overrides', (t) => {
   assert.equal(config.remotes.api.locations['/custom/'].csrf, false);
   assert.ok(config.services.dex.upstream);
   assert.equal(config.services.dex.upstream.locations['/dex/'].csrf, false);
-  assert.ok(config.services.oauth2_proxy.upstream);
-  assert.equal(
-    config.services.oauth2_proxy.upstream.locations['/oauth/'].csrf,
-    false,
-  );
 });
 
 test('resolveConfig lets services and remotes override their own defaults', (t) => {
@@ -1168,7 +1149,7 @@ test('resolveConfig removes the Dex prefix and isolates the application session 
   assert.equal(config.oidc.jwks, 'http://127.0.0.1:5556/keys');
   assert.equal(
     config.app.client.redirectUri,
-    'https://app.local.test:9443/oauth/callback',
+    'https://app.local.test:9443/session/callback',
   );
   assert.equal(config.app.cookie.cookie_name, '__Host-sess');
   assert.equal(config.app.cookie.cookie_domains, undefined);
@@ -1397,8 +1378,8 @@ test('resolveOptions applies public defaults', () => {
     secret: options.client.secret,
     scopes: ['openid', 'offline_access'],
     public: false,
-    redirectUri: 'https://localhost:9001/oauth/callback',
-    postLogoutRedirectUri: 'https://localhost:9001/oauth/start?rd=/',
+    redirectUri: 'https://localhost:9001/session/callback',
+    postLogoutRedirectUri: 'https://localhost:9001/session/login?rd=/',
   });
 });
 
@@ -1461,7 +1442,7 @@ test('resolveOptions applies OAuth2 client overrides', () => {
     secret: 'local-secret',
     scopes: ['openid', 'email'],
     public: false,
-    redirectUri: 'https://localhost:9001/oauth/callback',
+    redirectUri: 'https://localhost:9001/session/callback',
     postLogoutRedirectUri: 'https://localhost:9001/signed-out',
   });
 });
@@ -1494,8 +1475,8 @@ test('resolveOptions supports OAuth2 public PKCE clients', () => {
     secret: options.client.secret,
     scopes: ['openid', 'email', 'profile', 'offline_access'],
     public: true,
-    redirectUri: 'https://localhost:9001/oauth/callback',
-    postLogoutRedirectUri: 'https://localhost:9001/oauth/start?rd=/',
+    redirectUri: 'https://localhost:9001/session/callback',
+    postLogoutRedirectUri: 'https://localhost:9001/session/login?rd=/',
   });
 });
 
@@ -1543,7 +1524,7 @@ test('resolveOptions resolves service client defaults and overrides', () => {
     secret: options.services.native.client.secret,
     public: false,
     scopes: ['openid', 'offline_access'],
-    redirectUri: 'https://app.local.test:9443/oauth/callback',
+    redirectUri: 'https://app.local.test:9443/session/callback',
     postLogoutRedirectUri: 'https://app.local.test:9443/',
   });
   assert.deepEqual(options.services.public_app.client, {
@@ -1551,7 +1532,7 @@ test('resolveOptions resolves service client defaults and overrides', () => {
     secret: options.services.public_app.client.secret,
     public: true,
     scopes: ['openid', 'offline_access'],
-    redirectUri: 'https://public.local.test:9443/oauth/callback',
+    redirectUri: 'https://public.local.test:9443/session/callback',
     postLogoutRedirectUri: 'https://public.local.test:9443/',
   });
 });

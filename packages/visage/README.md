@@ -177,23 +177,16 @@ visage({
 });
 ```
 
-OAuth2 Proxy can also return `X-Auth-Request-Groups` and
-`X-Auth-Request-Preferred-Username`, but Visage does not capture or forward them
-automatically. Capture and forward optional identity values as needed:
+To forward optional identity values from the session, configure the upstream
+headers:
 
 ```ts
 visage({
   remotes: {
     api: {
-      directives: {
-        auth_request_set: [
-          '$auth_groups $upstream_http_x_auth_request_groups',
-          '$auth_preferred_username $upstream_http_x_auth_request_preferred_username',
-        ],
-      },
       headers: {
-        'X-Auth-Request-Groups': '$auth_groups',
-        'X-Auth-Request-Preferred-Username': '$auth_preferred_username',
+        'X-Auth-Request-Groups': '$visage_groups',
+        'X-Auth-Request-Preferred-Username': '$visage_preferred_username',
       },
     },
   },
@@ -213,6 +206,9 @@ visage({
   idp: { issuer: 'https://idp.example.test/oauth2/default' },
 });
 ```
+
+Register the application's public `/session/callback` URL with the provider. Use
+`/session/login` to start a session and `/session/logout` to end it.
 
 Configure `authorization`, `token`, or `jwks` only when the provider endpoints
 must be rendered explicitly instead of discovered from the issuer. Configure

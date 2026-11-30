@@ -10,7 +10,7 @@ staticClients:
     name: Visage External IdP
     public: true
     redirectURIs:
-      - https://localhost:9002/oauth/callback
+      - https://localhost:9002/session/callback
     postLogoutRedirectURIs:
       - https://localhost:9002/
 enablePasswordDB: true

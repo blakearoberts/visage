@@ -8,7 +8,7 @@ export async function sign_out(ctx: Context, next: () => Promise<void>) {
   } = ctx.variables;
 
   const cookies = ctx.headersOut['Set-Cookie'];
-  if (cookies && ctx.session?.cookie) {
+  if (cookies && ctx.session_cookie) {
     const prefix = session_cookie_name + '=';
     ctx.headersOut['Set-Cookie'] = cookies.filter(
       (cookie) => !cookie.startsWith(prefix),

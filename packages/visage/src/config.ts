@@ -635,6 +635,9 @@ function resolveServicesConfig(
     nginx: {
       ...BaseServiceNginx,
       ...nginx,
+      ...(telemetry && {
+        depends_on: ['otelcol', ...(nginx.depends_on ?? [])],
+      }),
       ports: [`127.0.0.1:${options.port}:${options.port}`],
       environment: {
         ...BaseServiceNginx.environment,

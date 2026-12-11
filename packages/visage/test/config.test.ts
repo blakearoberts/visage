@@ -100,6 +100,7 @@ test('resolveConfig enables the managed OpenTelemetry Collector', (t) => {
   const { config } = resolveForTest(t, { telemetry: {} });
 
   assert.equal(config.telemetry, true);
+  assert.deepEqual(config.services.nginx.depends_on, ['otelcol']);
   for (const name of ['nginx', 'oauth2_proxy', 'dex', 'otelcol']) {
     assert.deepEqual(config.services[name].logging, {
       driver: 'fluentd',

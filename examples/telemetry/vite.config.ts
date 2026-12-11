@@ -9,6 +9,7 @@ export default defineConfig({
       telemetry: true,
       services: {
         otelcol: {
+          depends_on: ['grafana'],
           networks: ['grafana'],
           environment: { OTEL_EXPORTER_OTLP_ENDPOINT: 'grafana:4317' },
         },

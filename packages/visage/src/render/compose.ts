@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { stringify } from 'yaml';
+import { Document, stringify } from 'yaml';
 
 import type { VisageConfig } from '../config.ts';
 
@@ -12,19 +12,20 @@ export function writeComposeConfig(config: VisageConfig): void {
 }
 
 function renderComposeConfig(config: VisageConfig): string {
-  const defaults = {
+  const doc = new Document();
+  const defaults = doc.createNode({
     stop_grace_period: '10s',
     restart: 'on-failure',
     security_opt: ['no-new-privileges:true'],
     cap_drop: ['ALL'],
-  };
-
+  });
+  const alias = doc.createAlias(defaults, 'default-service');
   const services = Object.fromEntries(
     Object.entries(config.services).map(
       ([
         name,
         { host: _host, upstream: _upstream, client: _client, ...service },
-      ]) => [name, { '<<': defaults, ...service }] as const,
+      ]) => [name, { '<<': alias, ...service }] as const,
     ),
   );
   const dex = config.dex ? new URL(config.dex.issuer).hostname : undefined;

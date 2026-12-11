@@ -180,7 +180,6 @@ const BaseServiceDex = {
 const BaseServiceNginx = {
   secrets: ['VISAGE_EDGE_KEY'],
   image: DockerImages.nginx.image,
-  command: ['nginx', '-p', '/etc/nginx', '-g', 'daemon off;'],
   restart: 'always',
   upstream: false,
   user: `${process.getuid?.() ?? 101}:${process.getgid?.() ?? 101}`,

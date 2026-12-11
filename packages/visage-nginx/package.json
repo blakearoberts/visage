@@ -17,7 +17,7 @@
     "test:e2e": "node --test test-e2e/e2e.test.ts"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "njs-types": "^1.0.0",
     "typescript": "^7.0.2"
   }

@@ -21,7 +21,9 @@ test('startCompose reuses generated secrets and honors environment overrides', a
   const { startCompose } = await import('../src/compose.ts');
   const config = resolveConfig({
     ...resolveOptions({
-      services: { worker: { client: { secret: 'worker-secret' } } },
+      services: {
+        worker: { client: { id: 'worker', secret: 'worker-secret' } },
+      },
     }),
     dir: 'compose-test',
     appPort: 6173,
@@ -71,7 +73,10 @@ test('startCompose reuses generated secrets and honors environment overrides', a
     );
     assert.equal(first?.VISAGE_EDGE_KEY, config.secrets.VISAGE_EDGE_KEY);
     assert.equal(second?.VISAGE_EDGE_KEY, config.secrets.VISAGE_EDGE_KEY);
-    assert.equal(first?.VISAGE_APP_CLIENT_SECRET, config.app.client.secret);
+    assert.equal(
+      first?.VISAGE_APP_CLIENT_SECRET,
+      config.secrets.VISAGE_APP_CLIENT_SECRET,
+    );
     assert.equal(first?.VISAGE_WORKER_CLIENT_SECRET, 'worker-secret');
     assert.equal(second?.VISAGE_APP_CLIENT_SECRET, 'env-app-secret');
     assert.equal(second?.VISAGE_WORKER_CLIENT_SECRET, 'env-worker-secret');

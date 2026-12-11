@@ -29,15 +29,6 @@ function renderComposeConfig(config: VisageConfig): string {
     ),
   );
   const dex = config.dex ? new URL(config.dex.issuer).hostname : undefined;
-  const nginxNetworks = Object.fromEntries([
-    ...(services.nginx.networks ?? []).map((name) => [name, {}]),
-    ...Object.entries(config.services)
-      .filter(
-        ([, service]) =>
-          service.network_mode === undefined && service.upstream !== undefined,
-      )
-      .map(([name]) => [name, dex === undefined ? {} : { aliases: [dex] }]),
-  ]);
   return stringify({
     'x-default-service': defaults,
     networks: Object.fromEntries(
@@ -60,7 +51,19 @@ function renderComposeConfig(config: VisageConfig): string {
     ),
     services: {
       ...services,
-      nginx: { ...services.nginx, networks: nginxNetworks },
+      nginx: {
+        ...services.nginx,
+        networks: Object.fromEntries(
+          [
+            ...(services.nginx.networks ?? []),
+            ...Object.entries(config.services).flatMap(([name, service]) =>
+              service.network_mode === undefined && service.upstream
+                ? [name]
+                : [],
+            ),
+          ].map((name) => [name, dex ? { aliases: [dex] } : {}]),
+        ),
+      },
     },
   });
 }

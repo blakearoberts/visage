@@ -224,10 +224,10 @@ function renderNginxConfig(config: VisageConfig): string {
     cookieName: JSON.stringify(config.app.cookie.cookie_name),
     proxyOrigin: `${proxy.scheme}://${proxy.host}:${proxy.port}`,
     endSessionEndpoint:
-      config.oidc.end_session_endpoint &&
-      JSON.stringify(config.oidc.end_session_endpoint),
+      config.app.client.end_session_endpoint &&
+      JSON.stringify(config.app.client.end_session_endpoint),
     postLogoutRedirectUri: JSON.stringify(
-      config.app.client.postLogoutRedirectUri,
+      config.app.client.postLogoutRedirectUris[0],
     ),
     upstreams: upstreams.map(([name, upstream]) => ({
       name,

@@ -4,8 +4,8 @@ async function login(page: Page) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const { user } = test.info().project.metadata;
-  const authorizationRequest = page.waitForRequest(
-    (request) => new URL(request.url()).pathname === '/dex/auth',
+  const authorizationRequest = page.waitForRequest((request) =>
+    request.url().startsWith('https://idp.localhost:9001/auth?'),
   );
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   const authorization = new URL((await authorizationRequest).url());
@@ -116,7 +116,9 @@ test('sign out after the IdP session ends clears the app session and reaches log
   page,
 }) => {
   await login(page);
-  await expect(await page.request.post('/dex/logout')).toBeOK();
+  await expect(
+    await page.request.post('https://idp.localhost:9001/logout'),
+  ).toBeOK();
   await page.goto('/session/logout');
   await expect(page.locator('input[name="login"]')).toBeVisible();
   const names = (await page.context().cookies()).map((cookie) => cookie.name);

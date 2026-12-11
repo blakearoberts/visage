@@ -1,12 +1,13 @@
 /**
- * User-configurable options for the Visage Vite plugin.
+ * Optional configuration for Visage as a Vite plugin or standalone node server.
  */
 export type VisageOptions = {
   /**
    * Project directory for relative bind sources, local build contexts, package
    * identity, and generated files in `.visage`.
-   * Defaults to Vite's project root in the plugin, or the working directory in
-   * the standalone server. Relative values resolve from the working directory.
+   *
+   * Defaults to the Vite project root or the current working directory for a
+   * standalone server.
    */
   readonly dir?: string;
   /**
@@ -27,14 +28,16 @@ export type VisageOptions = {
    */
   readonly cookie?: VisageCookiePolicy;
   /**
-   * Identity provider configuration. Omit this to use Visage's Dex
-   * provider.
+   * Scopes requested by OAuth2 Proxy during browser sign-in.
+   *
+   * @defaultValue `['openid', 'offline_access']`
    */
-  readonly idp?: VisageDexOptions | VisageExternalIdpOptions;
+  readonly scopes?: readonly string[];
+  readonly dex?: VisageDexOptions;
   /**
-   * OAuth2 client settings shared by Dex or an external IdP and OAuth2 Proxy.
+   * OIDC client settings shared by Dex or an external IdP and OAuth2 Proxy.
    */
-  readonly client?: VisageOAuth2Client;
+  readonly client?: VisageOIDCClient;
   /** @defaultValue `false` */
   readonly telemetry?:
     | boolean
@@ -111,10 +114,7 @@ export type VisageCookiePolicy = {
   readonly path?: string;
 };
 
-/**
- * Dex identity provider options. Dex is the default identity provider
- * for Visage.
- */
+/** Managed Dex identity provider options. */
 export type VisageDexOptions = {
   /**
    * Token expiration and rotation settings rendered into the Dex config.
@@ -237,185 +237,233 @@ export type VisageDexUser = {
   readonly userID?: string;
 };
 
-/**
- * External OpenID Connect identity provider options.
- */
-export type VisageExternalIdpOptions = {
+/** OAuth client configuration. */
+export type VisageOAuthClient = {
   /**
-   * OIDC issuer URL used by OAuth2 Proxy. When no endpoint paths are
-   * configured, OAuth2 Proxy discovers provider endpoints from this issuer.
+   * OAuth client identifier.
+   *
+   * Defaults to the public origin of {@link VisageService.host} when defined.
+   *
+   * @defaultValue `https://localhost:9001`
    */
-  readonly issuer: string;
+  readonly id?: string;
+
   /**
-   * OIDC authorization path appended to
-   * {@link VisageExternalIdpOptions.issuer}. Configure this, `token`, or `jwks`
-   * to disable OIDC discovery and render explicit provider endpoints.
+   * Token issuer URL.
+   *
+   * @defaultValue `https://idp.localhost:9001`
+   */
+  readonly issuer?: string;
+
+  /**
+   * Authorization endpoint for browser redirects.
    */
   readonly authorization?: string;
   /**
-   * OIDC token endpoint path appended to
-   * {@link VisageExternalIdpOptions.issuer}. Configure this, `authorization`,
-   * or `jwks` to disable OIDC discovery and render explicit provider
-   * endpoints.
+   * Token endpoint for grant redemption and token exchange.
    */
   readonly token?: string;
   /**
-   * OIDC JWKS endpoint path appended to
-   * {@link VisageExternalIdpOptions.issuer}. Configure this, `authorization`,
-   * or `token` to disable OIDC discovery and render explicit provider
-   * endpoints.
+   * Public JWK Set URL for signature verification.
    */
   readonly jwks?: string;
-  /**
-   * JWT signing algorithms allowed by OAuth2 Proxy when verifying OIDC tokens.
-   * Rendered as OAuth2 Proxy `oidc_enabled_signing_algs`.
-   *
-   * @defaultValue OAuth2 Proxy uses discovered provider algorithms, or `RS256`
-   * when none are discovered or specified.
-   */
-  readonly algs?: readonly string[];
-  /**
-   * OIDC end-session endpoint URL. When configured, Visage routes OAuth2 Proxy
-   * sign-out redirects through this endpoint so the provider session can be
-   * ended as part of the sign-out flow.
-   */
-  readonly end_session_endpoint?: string;
-};
 
-/**
- * OAuth2 client configuration. Dex registers the app and service
- * clients; OAuth2 Proxy uses the app client.
- */
-export type VisageOAuth2Client = {
   /**
-   * OAuth2 client identifier.
+   * Whether the client is public.
    *
-   * @defaultValue The public origin of the app or service.
+   * @defaultValue `false`
    */
-  readonly id?: string;
+  readonly public?: boolean;
   /**
-   * OAuth2 client secret.
+   * OAuth confidential client secret.
    *
    * @defaultValue A randomly generated secret.
    */
   readonly secret?: string;
+
+  /**
+   * Authorization code callback URL on the client origin.
+   *
+   * @defaultValue `https://localhost:9001/session/callback`
+   */
+  readonly redirectUri?: string;
+};
+
+/** OIDC client configuration. */
+export type VisageOIDCClient = {
+  /**
+   * OAuth client identifier.
+   *
+   * Defaults to the public origin of {@link VisageService.host} when defined.
+   *
+   * @defaultValue `https://localhost:9001`
+   */
+  readonly id?: string;
+
+  /**
+   * Token issuer URL.
+   *
+   * For external issuers, operation endpoints use discovery unless
+   * `authorization`, `token`, and `jwks` are set.
+   *
+   * @defaultValue `https://idp.localhost:9001`
+   */
+  readonly issuer?: string;
+
+  /**
+   * Authorization endpoint for browser redirects.
+   *
+   * @defaultValue `https://idp.localhost:9001/auth`
+   */
+  readonly authorization?: string;
+  /**
+   * Token endpoint for grant redemption and token exchange.
+   *
+   * @defaultValue `http://127.0.0.1:5556/token`
+   */
+  readonly token?: string;
+  /**
+   * Public JWK Set URL for signature verification.
+   *
+   * @defaultValue `http://127.0.0.1:5556/keys`
+   */
+  readonly jwks?: string;
+  /**
+   * Absolute URL for OIDC relying-party-initiated logout.
+   *
+   * @defaultValue `https://idp.localhost:9001/logout`
+   */
+  readonly end_session_endpoint?: string;
+
+  /**
+   * Whether the client may obtain a token without presenting its confidential
+   * secret to the provider.
+   *
+   * @defaultValue `false`
+   */
   readonly public?: boolean;
   /**
-   * OIDC scopes requested by OAuth2 Proxy.
+   * OAuth confidential client secret.
    *
-   * @defaultValue `['openid', 'offline_access']`
+   * @defaultValue A randomly generated secret.
    */
-  readonly scopes?: readonly string[];
-  /** OIDC callback URL. Defaults to `/session/callback`. */
+  readonly secret?: string;
+
+  /**
+   * Authorization code callback URL on the client origin.
+   *
+   * @defaultValue `https://localhost:9001/session/callback`
+   */
   readonly redirectUri?: string;
-  /** URL to return to after signing out of the identity provider. */
+  /**
+   * URL to return to after signing out of the identity provider.
+   *
+   * @defaultValue `https://localhost:9001`
+   */
   readonly postLogoutRedirectUri?: string;
 };
 
-/**
- * Subset of a Docker Compose service definition managed by Visage.
- */
-export type VisageService = {
-  /** Register this service's OAuth2 client with Dex. */
-  readonly client?: VisageOAuth2Client;
-  /**
-   * Public hostname served by NGINX for this service. Omit to serve its
-   * locations on the application's hostname. The application's session only
-   * covers the application's hostname.
-   */
-  readonly host?: string;
-  /**
-   * Docker build context for the service.
-   */
+/** Docker Compose service fields supported by Visage. */
+type DockerComposeOptions = {
+  /** Docker build context for the service. */
   readonly build?: string;
   /**
-   * Container image reference used for the service. Required for additional
-   * services; defaults to the managed image when overriding `nginx` or
-   * `oauth2_proxy`.
+   * Container image used for the service. Required for custom services;
+   * built-in managed services like `nginx` use Visage managed default images.
    */
   readonly image?: string;
-  /**
-   * Optional command override rendered into the Compose service.
-   */
+  /** Command override rendered into the Compose service. */
   readonly command?: string | readonly string[];
-  /**
-   * User or UID Docker runs the container as.
-   */
+  /** User or UID rendered into the Compose service. */
   readonly user?: string;
   /**
    * Docker security options.
+   *
    * @defaultValue `['no-new-privileges:true']`
    */
   readonly security_opt?: readonly string[];
   /**
    * Linux capabilities to drop.
+   *
    * @defaultValue `['ALL']`
    */
   readonly cap_drop?: readonly string[];
-  /** Linux capabilities to add after dropping capabilities. */
+  /**
+   * Linux capabilities to add after dropping capabilities.
+   *
+   * @defaultValue `undefined`
+   */
   readonly cap_add?: readonly string[];
   /**
    * Mount the container root filesystem read-only.
-   * Defaults to true unless the service receives environment-backed
-   * secrets, which require a writable root filesystem in Docker Compose.
+   *
+   * Defaults to true unless the service receives environment-backed secrets.
    */
   readonly read_only?: boolean;
-  /**
-   * Environment variables rendered into the Compose service.
-   */
+  /** Environment variables rendered into the Compose service. */
   readonly environment?: { readonly [name: string]: string };
-  /**
-   * Host environment variable names mounted at `/run/secrets/<name>`.
-   */
+  /** Host environment variable names mounted at `/run/secrets/<name>`. */
   readonly secrets?: readonly string[];
-  /**
-   * Compose service dependencies that should start before this service.
-   */
+  /** Compose service dependencies that should start before this service. */
   readonly depends_on?: readonly string[];
-  /**
-   * Compose logging configuration. Replaces the telemetry logging defaults.
-   */
+  /** Compose logging configuration. Replaces the telemetry logging defaults. */
   readonly logging?: {
     readonly driver?: string;
     readonly options?: { readonly [name: string]: string | number | boolean };
   };
   /**
    * Docker network mode rendered into the Compose service.
+   *
+   * @defaultValue `undefined`
    */
   readonly network_mode?: string;
-  /**
-   * Additional shared Docker networks. A service gets its own private network
-   * shared with NGINX by default. Configured networks are ignored when
-   * `network_mode` is set.
-   */
-  readonly networks?: readonly string[];
-  /**
-   * Published ports in Compose short syntax.
-   */
+  /** Published ports in Compose short syntax. */
   readonly ports?: readonly string[];
-  /**
-   * Compose profiles in which the service is enabled.
-   */
+  /** Compose profiles in which the service is enabled. */
   readonly profiles?: readonly string[];
   /**
    * Compose image pull policy.
+   *
    * @defaultValue `'missing'`
    */
   readonly pull_policy?: 'always' | 'build' | 'missing' | 'never';
-  /**
-   * Additional host-to-IP mappings rendered into the Compose service.
-   */
+  /** Additional host-to-IP mappings rendered into the Compose service. */
   readonly extra_hosts?: readonly string[];
   /**
    * Container restart policy.
+   *
    * @defaultValue `'on-failure'`
    */
   readonly restart?: 'always' | 'no' | 'on-failure' | 'unless-stopped';
+};
+
+/**
+ * Visage managed service configuration.
+ *
+ * A subset of Docker Compose service configuration is directly supported.
+ * @see {@link DockerComposeOptions}
+ */
+export type VisageService = {
+  /** Workload identity and access management configuration. */
+  readonly client?: VisageOAuthClient | VisageOIDCClient;
+  /**
+   * Public hostname served by NGINX for this service. Omit to serve its
+   * locations on the application's hostname. The application's session only
+   * covers the application's hostname.
+   */
+  readonly host?: string;
   /** Mounts keyed by container target. Matching volume names share storage. */
   readonly mounts?: Readonly<Record<string, VisageMount>>;
+  /**
+   * Additional shared Docker networks.
+   *
+   * By default, a service gets its own private network shared with NGINX.
+   * Networks are ignored when `network_mode` is set.
+   */
+  readonly networks?: readonly string[];
   /** Upstream override for this service. */
   readonly upstream?: VisageUpstream | boolean;
-};
+} & DockerComposeOptions;
 
 /**
  * Named proxy target that NGINX routes to for one or more locations.
@@ -464,12 +512,10 @@ export type VisageUpstream = VisageProxyPolicy & {
  * NGINX proxy policy for configuring an upstream or upstream location.
  */
 export type VisageProxyPolicy = {
-  /**
-   * OAuth2 authentication behavior for this location.
-   */
+  /** Authentication behavior for this location. */
   readonly auth?: {
     /**
-     * Whether requests to this location require OAuth2 authentication.
+     * Whether requests to this location require authentication.
      *
      * @defaultValue `true` for the app host, `false` otherwise.
      */

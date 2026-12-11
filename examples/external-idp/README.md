@@ -1,8 +1,8 @@
 # External IdP Example
 
-This example configures Visage to use an external OIDC IdP through an upstream
-named `idp`. Dex is used only as the external IdP implementation for the
-example.
+This example configures a public OIDC client with the issuer of an external Dex
+instance. OAuth2 Proxy fetches `/.well-known/openid-configuration` from that
+issuer to discover the authorization, token, and signing-key endpoints.
 
 ```mermaid
 flowchart LR

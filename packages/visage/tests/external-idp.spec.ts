@@ -6,7 +6,7 @@ test.describe('external-idp', () => {
     page.on('pageerror', (error) => errors.push(error.message));
     const { user } = test.info().project.metadata;
     const authorizationRequest = page.waitForRequest(
-      (request) => new URL(request.url()).pathname === '/idp/auth',
+      (request) => new URL(request.url()).pathname === '/auth',
     );
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     const authorization = new URL((await authorizationRequest).url());

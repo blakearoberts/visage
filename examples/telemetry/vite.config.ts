@@ -8,7 +8,6 @@ export default defineConfig({
     visage({
       telemetry: true,
       services: {
-        dex: { host: 'idp.localhost' },
         otelcol: {
           networks: ['grafana'],
           environment: { OTEL_EXPORTER_OTLP_ENDPOINT: 'grafana:4317' },
@@ -16,8 +15,6 @@ export default defineConfig({
         grafana: {
           host: 'g.localhost',
           client: {
-            id: 'grafana',
-            scopes: ['openid', 'email', 'offline_access'],
             redirectUri: 'https://g.localhost:9001/login/generic_oauth',
           },
           build: './otel-lgtm',

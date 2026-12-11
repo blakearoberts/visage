@@ -42,7 +42,6 @@ function resolvedConfig(
       dir,
       host: 'app.local.test',
       port: 9443,
-      idp: { users: [] },
       ...options,
     }),
     appPort: 6173,
@@ -195,6 +194,14 @@ test('writeComposeConfig preserves bind and tmpfs mounts without named declarati
 test('writeComposeConfig renders base services and custom services', (t) => {
   const config = resolvedConfig(t, {
     services: {
+      dex: { host: 'login.localhost' },
+      external: {
+        client: {
+          id: 'external',
+          public: true,
+          issuer: 'https://other.example',
+        },
+      },
       nginx: {
         networks: ['edge'],
         environment: {
@@ -234,6 +241,7 @@ test('writeComposeConfig renders base services and custom services', (t) => {
       },
       db: {
         image: 'example/db:test',
+        client: { id: 'db', public: true },
         networks: ['backend'],
         upstream: false,
       },
@@ -257,6 +265,12 @@ test('writeComposeConfig renders base services and custom services', (t) => {
   assert.equal(compose.services.dex.network_mode, 'service:nginx');
   assert.equal(compose.services.dex.environment.DEX_SESSIONS_ENABLED, 'true');
   assert.deepEqual(compose.services.dex.volumes, [
+    {
+      type: 'bind',
+      source: join(config.cache, 'nginx/certs/ca.crt'),
+      target: '/etc/ssl/certs/visage.pem',
+      read_only: true,
+    },
     {
       type: 'bind',
       source: join(config.cache, 'dex.yaml'),
@@ -305,7 +319,7 @@ test('writeComposeConfig renders base services and custom services', (t) => {
     },
   ]);
   assert.equal(compose.services.oauth2_proxy.extra_hosts, undefined);
-  assert.equal(compose.services.oauth2_proxy.depends_on, undefined);
+  assert.deepEqual(compose.services.oauth2_proxy.depends_on, ['dex']);
   assert.equal(compose.services.oauth2_proxy.network_mode, 'service:nginx');
   assert.equal(compose.services.oauth2_proxy.networks, undefined);
   assert.equal(compose.services.oauth2_proxy.restart, 'always');
@@ -378,13 +392,15 @@ test('writeComposeConfig renders base services and custom services', (t) => {
     api: {},
     backend: {},
     db: {},
+    external: {},
     nginx: {},
     edge: {},
   });
   assert.deepEqual(compose.services.nginx.networks, {
-    nginx: {},
-    edge: {},
-    api: { aliases: ['app.local.test'] },
+    nginx: { aliases: ['login.localhost'] },
+    external: { aliases: ['login.localhost'] },
+    edge: { aliases: ['login.localhost'] },
+    api: { aliases: ['login.localhost'] },
   });
   assert.deepEqual(compose.services.db.networks, ['db', 'backend']);
   assert.deepEqual(compose.secrets, {
@@ -400,31 +416,13 @@ test('writeComposeConfig renders base services and custom services', (t) => {
   });
 });
 
-test('writeComposeConfig includes unused client secrets for public clients', (t) => {
-  const config = resolvedConfig(t, {
-    client: { public: true },
-  });
-
+test('writeComposeConfig keeps Dex writable when a public app needs no client secret', (t) => {
+  const config = resolvedConfig(t, { client: { public: true } });
   writeComposeConfig(config);
 
-  const compose = parse(readGenerated(config, config.files.compose));
-  assert.deepEqual(compose.services.oauth2_proxy.secrets, [
-    'OAUTH2_PROXY_COOKIE_SECRET',
-    'VISAGE_APP_CLIENT_SECRET',
-  ]);
-  assert.deepEqual(compose.services.dex.secrets, ['VISAGE_APP_CLIENT_SECRET']);
-  assert.equal(compose.services.dex.read_only, false);
-  assert.deepEqual(compose.secrets, {
-    OAUTH2_PROXY_COOKIE_SECRET: {
-      environment: 'OAUTH2_PROXY_COOKIE_SECRET',
-    },
-    VISAGE_APP_CLIENT_SECRET: {
-      environment: 'VISAGE_APP_CLIENT_SECRET',
-    },
-    VISAGE_EDGE_KEY: {
-      environment: 'VISAGE_EDGE_KEY',
-    },
-  });
+  const { dex } = parse(readGenerated(config, config.files.compose)).services;
+  assert.deepEqual(dex.secrets ?? [], []);
+  assert.equal(dex.read_only, false);
 });
 
 test('writeComposeConfig declares environment-backed secrets used by services', (t) => {
@@ -436,15 +434,18 @@ test('writeComposeConfig declares environment-backed secrets used by services', 
         secrets: ['API_TOKEN', 'SHARED_TOKEN'],
       },
       worker: { image: 'example/worker', secrets: ['SHARED_TOKEN'] },
-      browser: { image: 'example/browser', client: { public: true } },
+      browser: {
+        image: 'example/browser',
+        client: { id: 'browser', public: true },
+      },
     },
   });
   writeComposeConfig(config);
   const compose = parse(readGenerated(config, config.files.compose));
   assert.deepEqual(compose.services.api.secrets, [
+    'VISAGE_APP_CLIENT_SECRET',
     'API_TOKEN',
     'SHARED_TOKEN',
-    'VISAGE_API_CLIENT_SECRET',
   ]);
   assert.deepEqual(compose.services.worker.secrets, ['SHARED_TOKEN']);
   assert.equal(compose.services.browser.secrets, undefined);
@@ -452,7 +453,6 @@ test('writeComposeConfig declares environment-backed secrets used by services', 
   assert.deepEqual(compose.secrets, {
     API_TOKEN: { environment: 'API_TOKEN' },
     SHARED_TOKEN: { environment: 'SHARED_TOKEN' },
-    VISAGE_API_CLIENT_SECRET: { environment: 'VISAGE_API_CLIENT_SECRET' },
     VISAGE_APP_CLIENT_SECRET: { environment: 'VISAGE_APP_CLIENT_SECRET' },
     VISAGE_EDGE_KEY: { environment: 'VISAGE_EDGE_KEY' },
     OAUTH2_PROXY_COOKIE_SECRET: { environment: 'OAUTH2_PROXY_COOKIE_SECRET' },
@@ -544,9 +544,7 @@ test('writeComposeConfig publishes only the collector logging port', (t) => {
 
 test('writeComposeConfig omits managed Dex service for external IdPs', (t) => {
   const config = resolvedConfig(t, {
-    idp: {
-      issuer: 'http://idp.localhost:5557/idp',
-    },
+    client: { issuer: 'http://idp.localhost:5557/idp' },
     services: { whoami: { image: 'traefik/whoami' } },
   });
 
@@ -583,12 +581,12 @@ test('writeComposeConfig omits public hosts, upstreams, and clients from service
 });
 
 test('writeDexConfig renders default OIDC, client, and session settings', (t) => {
-  const config = resolvedConfig(t);
+  const config = resolvedConfig(t, { dex: { users: [] } });
 
   writeDexConfig(config);
 
   const dex = parse(readGenerated(config, './dex.yaml'));
-  assert.equal(dex.issuer, 'https://app.local.test:9443/dex');
+  assert.equal(dex.issuer, 'https://idp.localhost:9443');
   assert.deepEqual(dex.expiry, {
     idTokens: '1m',
     refreshTokens: {
@@ -607,21 +605,19 @@ test('writeDexConfig renders default OIDC, client, and session settings', (t) =>
   assert.deepEqual(dex.staticClients, [
     {
       id: 'https://app.local.test:9443',
-      name: 'https://app.local.test:9443',
+      name: 'app',
       secret: '{{ file.Read "/run/secrets/VISAGE_APP_CLIENT_SECRET" }}',
       refreshTokenLifetime: 'session',
-      postLogoutRedirectURIs: [
-        'https://app.local.test:9443/session/login?rd=/',
-      ],
+      postLogoutRedirectURIs: ['https://app.local.test:9443'],
       redirectURIs: ['https://app.local.test:9443/session/callback'],
     },
   ]);
   assert.equal(dex.enablePasswordDB, true);
-  assert.deepEqual(dex.staticPasswords, []);
 });
 
 test('writeDexConfig registers confidential and public service clients', (t) => {
   const config = resolvedConfig(t, {
+    dex: { users: [] },
     services: {
       grafana: {
         host: 'g.localhost',
@@ -629,9 +625,11 @@ test('writeDexConfig registers confidential and public service clients', (t) => 
           id: 'metrics',
           secret: 'metrics-secret',
           redirectUri: 'https://g.localhost:9443/login/generic_oauth',
+          postLogoutRedirectUri: 'https://g.localhost:9443/signed-out',
         },
       },
-      public_app: { client: { public: true } },
+      worker: { client: {} },
+      public_app: { client: { id: 'public-app', public: true } },
     },
   });
   writeDexConfig(config);
@@ -639,30 +637,27 @@ test('writeDexConfig registers confidential and public service clients', (t) => 
   assert.deepEqual(dex.staticClients.slice(1), [
     {
       id: 'metrics',
-      name: 'metrics',
+      name: 'grafana',
       secret: '{{ file.Read "/run/secrets/VISAGE_GRAFANA_CLIENT_SECRET" }}',
       refreshTokenLifetime: 'session',
       redirectURIs: ['https://g.localhost:9443/login/generic_oauth'],
-      postLogoutRedirectURIs: ['https://g.localhost:9443/'],
+      postLogoutRedirectURIs: ['https://g.localhost:9443/signed-out'],
     },
     {
-      id: 'https://app.local.test:9443',
-      name: 'https://app.local.test:9443',
+      id: 'public-app',
+      name: 'public_app',
       public: true,
       refreshTokenLifetime: 'session',
       redirectURIs: ['https://app.local.test:9443/session/callback'],
-      postLogoutRedirectURIs: ['https://app.local.test:9443/'],
+      postLogoutRedirectURIs: ['https://app.local.test:9443'],
     },
   ]);
 });
 
 test('writeDexConfig renders configured OAuth2 public client', (t) => {
   const config = resolvedConfig(t, {
-    client: {
-      id: 'local-app',
-      public: true,
-      scopes: ['openid', 'email', 'profile', 'offline_access'],
-    },
+    dex: { users: [] },
+    client: { id: 'app', public: true },
   });
 
   writeDexConfig(config);
@@ -670,13 +665,11 @@ test('writeDexConfig renders configured OAuth2 public client', (t) => {
   const dex = parse(readGenerated(config, './dex.yaml'));
   assert.deepEqual(dex.staticClients, [
     {
-      id: 'local-app',
-      name: 'local-app',
+      id: 'app',
+      name: 'app',
       public: true,
       refreshTokenLifetime: 'session',
-      postLogoutRedirectURIs: [
-        'https://app.local.test:9443/session/login?rd=/',
-      ],
+      postLogoutRedirectURIs: ['https://app.local.test:9443'],
       redirectURIs: ['https://app.local.test:9443/session/callback'],
     },
   ]);
@@ -684,7 +677,8 @@ test('writeDexConfig renders configured OAuth2 public client', (t) => {
 
 test('writeDexConfig renders configured expiry and sessions', (t) => {
   const config = resolvedConfig(t, {
-    idp: {
+    dex: {
+      users: [],
       sessions: {
         absoluteLifetime: '8760h',
         validIfNotUsedFor: '8760h',
@@ -699,7 +693,6 @@ test('writeDexConfig renders configured expiry and sessions', (t) => {
           reuseInterval: '10s',
         },
       },
-      users: [],
     },
   });
 
@@ -722,16 +715,43 @@ test('writeDexConfig renders configured expiry and sessions', (t) => {
   });
 });
 
-test('writeDexConfig uses the resolved callback URL', (t) => {
+test('writeDexConfig registers every callback for a shared client', (t) => {
   const callback = 'https://auth.local.test:8443/session/callback';
-  const config = resolvedConfig(t, { client: { redirectUri: callback } });
+  const config = resolvedConfig(t, {
+    dex: { users: [] },
+    client: { redirectUri: callback },
+    services: {
+      shared: {
+        client: {
+          redirectUri: callback,
+          postLogoutRedirectUri: 'https://app.local.test:9443/',
+        },
+      },
+      reports: {
+        client: {
+          redirectUri: 'https://app.local.test:9443/reports/callback',
+          postLogoutRedirectUri: 'https://app.local.test:9443/reports/',
+        },
+      },
+    },
+  });
   writeDexConfig(config);
   const dex = parse(readGenerated(config, './dex.yaml'));
-  assert.deepEqual(dex.staticClients[0].redirectURIs, [callback]);
+  assert.equal(dex.staticClients.length, 1);
+  assert.deepEqual(dex.staticClients[0].redirectURIs, [
+    callback,
+    'https://app.local.test:9443/reports/callback',
+  ]);
+  assert.deepEqual(dex.staticClients[0].postLogoutRedirectURIs, [
+    'https://app.local.test:9443',
+    'https://app.local.test:9443/',
+    'https://app.local.test:9443/reports/',
+  ]);
 });
 
 test('writeDexConfig uses the public IdP host and application callback', (t) => {
   const config = resolvedConfig(t, {
+    dex: { users: [] },
     services: { dex: { host: 'idp.local.test' } },
   });
   writeDexConfig(config);
@@ -745,7 +765,7 @@ test('writeDexConfig uses the public IdP host and application callback', (t) => 
 test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => {
   const config = resolvedConfig(t, {
     telemetry: {},
-    client: { scopes: ['openid', 'email', 'offline_access'] },
+    scopes: ['openid', 'email', 'offline_access'],
     remotes: {
       api: {
         port: 8080,
@@ -790,6 +810,13 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
     locationBlock(nginx, '/api/'),
     /otel_span_name "\$request_method \/api\/";/,
   );
+  for (const path of ['/token', '/userinfo']) {
+    assert.ok(
+      locationBlock(nginx, '= ' + path).includes(
+        `otel_span_name "$request_method ${path}";`,
+      ),
+    );
+  }
 
   assert.match(nginx, /error_page 497 = @https_redirect;/);
   assert.match(nginx, /resolver 127\.0\.0\.11 ipv6=off;/);
@@ -901,7 +928,7 @@ test('writeNginxAssets rejects host mismatches before proxying or HTTPS redirect
   writeNginxAssets(config);
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   const servers = nginx.split('\n    server {').slice(1);
-  assert.equal(servers.length, 2);
+  assert.equal(servers.length, 3);
   for (const [index, host] of config.hosts.entries()) {
     const server = servers[index];
     assert.match(
@@ -970,12 +997,12 @@ test('writeNginxAssets renders WebSocket proxy policy only when enabled', (t) =>
 });
 
 test('writeNginxAssets keeps login endpoints public and protects sign-out', (t) => {
-  const config = resolvedConfig(t);
+  const config = resolvedConfig(t, { dex: {} });
 
   writeNginxAssets(config);
 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
-  const dex = locationBlock(nginx, '/dex/');
+  const dex = locationBlock(nginx.split('server_name idp.localhost;')[1], '/');
   const oauth2ProxyUpstream = upstreamBlock(nginx, 'oauth2_proxy');
 
   assert.match(oauth2ProxyUpstream, /server 127\.0\.0\.1:4180;/);
@@ -988,7 +1015,7 @@ test('writeNginxAssets keeps login endpoints public and protects sign-out', (t) 
     nginx.includes(`
     map "$request_method:$uri" $dex_password_limit_key {
         default "";
-        ~^POST:/dex/auth/[^/]+/login$ $binary_remote_addr;
+        ~^POST:/auth/[^/]+/login$ $binary_remote_addr;
     }
     limit_req_zone $dex_password_limit_key zone=dex_password:1m rate=1r/s;
 
@@ -1007,12 +1034,12 @@ test('writeNginxAssets keeps login endpoints public and protects sign-out', (t) 
   assert.match(nginx, /set \$oauth2_proxy_origin http:\/\/127\.0\.0\.1:4180;/);
   assert.ok(
     nginx.includes(
-      'set $end_session_endpoint "https://app.local.test:9443/dex/logout";',
+      'set $end_session_endpoint "https://idp.localhost:9443/logout";',
     ),
   );
   assert.ok(
     nginx.includes(
-      'set $post_logout_redirect_uri "https://app.local.test:9443/session/login?rd=/";',
+      'set $post_logout_redirect_uri "https://app.local.test:9443";',
     ),
   );
 });
@@ -1052,24 +1079,26 @@ test('writeNginxAssets resolves Compose hostnames and keeps IP addresses static'
   assert.doesNotMatch(fixed, /zone|resolve/);
 });
 
-test('writeNginxAssets keeps OAuth2-only sign-out returning to root', (t) => {
+test('writeNginxAssets defaults external IdP sign-out to the issuer logout path', (t) => {
   const config = resolvedConfig(t, {
-    idp: {
-      issuer: 'http://idp.localhost:5557/idp',
-    },
+    client: { issuer: 'http://idp.localhost:5557/idp' },
   });
 
   writeNginxAssets(config);
 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
-  assert.doesNotMatch(nginx, /set \$end_session_endpoint/);
+  assert.ok(
+    nginx.includes(
+      'set $end_session_endpoint "http://idp.localhost:5557/idp/logout";',
+    ),
+  );
 });
 
 test('writeNginxAssets quotes external IdP sign-out redirects', (t) => {
   const config = resolvedConfig(t, {
-    idp: {
+    client: {
       issuer: 'http://idp.localhost:5557/idp',
-      end_session_endpoint: 'http://idp.localhost:5557/idp/logout',
+      end_session_endpoint: 'https://login.example/sign-out',
     },
   });
 
@@ -1078,7 +1107,7 @@ test('writeNginxAssets quotes external IdP sign-out redirects', (t) => {
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   assert.match(
     nginx,
-    /set \$end_session_endpoint "http:\/\/idp\.localhost:5557\/idp\/logout";/,
+    /set \$end_session_endpoint "https:\/\/login\.example\/sign-out";/,
   );
 });
 
@@ -1140,12 +1169,7 @@ test('writeNginxAssets forwards the Vite edge key from njs', (t) => {
 
 test('writeNginxAssets renders external HTTPS upstreams with SNI and certificate verification', (t) => {
   const config = resolvedConfig(t, {
-    remotes: {
-      api: {
-        host: 'api.example.test',
-        scheme: 'https',
-      },
-    },
+    remotes: { api: { host: 'api.example.test' } },
   });
 
   writeNginxAssets(config);
@@ -1192,7 +1216,7 @@ test('writeNginxAssets renders explicit remote locations as written with an empt
     );
   }
   assert.doesNotMatch(nginx, /location \/example\.test/);
-  assert.equal(locationCount(nginx, '/'), 1);
+  assert.equal(locationCount(nginx.split('\n    server {')[1], '/'), 1);
 });
 
 test('writeNginxAssets proxies the bare remote prefix and its subtree', (t) => {
@@ -1283,11 +1307,8 @@ test('writeNginxAssets supports explicit access-token forwarding', (t) => {
 
 test('writeNginxAssets does not duplicate root locations for root external IdP issuers', (t) => {
   const config = resolvedConfig(t, {
-    idp: {
+    client: {
       issuer: 'https://idp.example.test',
-      authorization: '/oauth2/v2/authorize?prompt=login',
-      token: '/oauth2/v2/token',
-      jwks: '/oauth2/v2/jwks',
     },
   });
 
@@ -1296,21 +1317,6 @@ test('writeNginxAssets does not duplicate root locations for root external IdP i
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   assert.equal(locationCount(nginx, '/'), 1);
   assert.doesNotMatch(nginx, /proxy_pass https:\/\/idp;/);
-});
-
-test('writeNginxAssets does not render external IdP upstream locations', (t) => {
-  const config = resolvedConfig(t, {
-    idp: {
-      issuer: 'https://idp.example.test/idp',
-    },
-  });
-
-  writeNginxAssets(config);
-
-  const nginx = readGeneratedNginx(config, 'nginx.conf');
-  assert.equal(locationCount(nginx, '/idp'), 0);
-  assert.doesNotMatch(nginx, /proxy_pass https:\/\/idp;/);
-  assert.doesNotMatch(nginx, /dex_password|limit_req/);
 });
 
 test('writeNginxAssets enables instrumentation for telemetry options', (t) => {
@@ -1401,11 +1407,11 @@ test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret',
   assert.equal(oauth2Proxy.code_challenge_method, 'S256');
   assert.equal(oauth2Proxy.metrics_address, '0.0.0.0:4181');
   assert.equal(oauth2Proxy.logging_local_time, false);
-  assert.equal(oauth2Proxy.oidc_issuer_url, 'https://app.local.test:9443/dex');
+  assert.equal(oauth2Proxy.oidc_issuer_url, 'https://idp.localhost:9443');
   assert.equal(oauth2Proxy.skip_oidc_discovery, true);
-  assert.equal(oauth2Proxy.login_url, 'https://app.local.test:9443/dex/auth');
-  assert.equal(oauth2Proxy.redeem_url, 'http://127.0.0.1:5556/dex/token');
-  assert.equal(oauth2Proxy.oidc_jwks_url, 'http://127.0.0.1:5556/dex/keys');
+  assert.equal(oauth2Proxy.login_url, 'https://idp.localhost:9443/auth');
+  assert.equal(oauth2Proxy.redeem_url, 'http://127.0.0.1:5556/token');
+  assert.equal(oauth2Proxy.oidc_jwks_url, 'http://127.0.0.1:5556/keys');
   assert.equal(
     oauth2Proxy.redirect_url,
     'https://app.local.test:9443/session/callback',
@@ -1441,6 +1447,7 @@ test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret',
   assert.deepEqual(oauth2Proxy.whitelist_domains, [
     'app.local.test',
     'app.local.test:9443',
+    'idp.localhost:9443',
   ]);
 
   writeOauth2ProxyConfig(config);
@@ -1459,10 +1466,10 @@ test('writeOauth2ProxyConfig exposes telemetry metrics to the collector', (t) =>
 
 test('writeOauth2ProxyConfig renders configured OAuth2 public client', (t) => {
   const config = resolvedConfig(t, {
+    scopes: ['openid', 'email', 'profile', 'offline_access'],
     client: {
       id: 'local-app',
       public: true,
-      scopes: ['openid', 'email', 'profile', 'offline_access'],
     },
   });
 
@@ -1482,7 +1489,7 @@ test('writeOauth2ProxyConfig renders configured OAuth2 public client', (t) => {
 
 test('writeOauth2ProxyConfig enables discovery for external IdPs by default', (t) => {
   const config = resolvedConfig(t, {
-    idp: {
+    client: {
       issuer: 'http://idp.localhost:5557/idp',
     },
   });
@@ -1502,7 +1509,7 @@ test('writeOauth2ProxyConfig enables discovery for external IdPs by default', (t
 
 test('writeOauth2ProxyConfig whitelists external IdP end-session redirects', (t) => {
   const config = resolvedConfig(t, {
-    idp: {
+    client: {
       issuer: 'http://idp.localhost:5557/idp',
       end_session_endpoint: 'http://idp.localhost:5557/idp/logout',
     },
@@ -1520,12 +1527,30 @@ test('writeOauth2ProxyConfig whitelists external IdP end-session redirects', (t)
   ]);
 });
 
+test('writeOauth2ProxyConfig keeps discovery for incomplete external endpoints', (t) => {
+  const config = resolvedConfig(t, {
+    client: {
+      issuer: 'https://idp.example',
+      authorization: 'https://login.example/authorize',
+    },
+  });
+  writeOauth2ProxyConfig(config);
+  const proxy = parseKeyValueConfig(
+    readGenerated(config, './oauth2-proxy.toml'),
+  );
+  assert.equal(proxy.skip_oidc_discovery, undefined);
+  assert.equal(proxy.login_url, undefined);
+  assert.equal(proxy.redeem_url, undefined);
+  assert.equal(proxy.oidc_jwks_url, undefined);
+});
+
 test('writeOauth2ProxyConfig renders configured external IdP endpoints', (t) => {
   const config = resolvedConfig(t, {
-    idp: {
+    client: {
       issuer: 'http://idp.localhost:5557/idp',
-      authorization: '/authorize',
-      algs: ['RS512'],
+      authorization: 'https://login.example/authorize',
+      token: 'https://tokens.example/token',
+      jwks: 'https://keys.example/jwks',
     },
   });
 
@@ -1536,13 +1561,9 @@ test('writeOauth2ProxyConfig renders configured external IdP endpoints', (t) => 
   );
   assert.equal(oauth2Proxy.oidc_issuer_url, 'http://idp.localhost:5557/idp');
   assert.equal(oauth2Proxy.skip_oidc_discovery, true);
-  assert.equal(
-    oauth2Proxy.login_url,
-    'http://idp.localhost:5557/idp/authorize',
-  );
-  assert.equal(oauth2Proxy.redeem_url, 'http://idp.localhost:5557/idp/token');
-  assert.equal(oauth2Proxy.oidc_jwks_url, 'http://idp.localhost:5557/idp/keys');
-  assert.deepEqual(oauth2Proxy.oidc_enabled_signing_algs, ['RS512']);
+  assert.equal(oauth2Proxy.login_url, 'https://login.example/authorize');
+  assert.equal(oauth2Proxy.redeem_url, 'https://tokens.example/token');
+  assert.equal(oauth2Proxy.oidc_jwks_url, 'https://keys.example/jwks');
 });
 
 test('writeOauth2ProxyConfig renders configured cookie policy', (t) => {
@@ -1583,16 +1604,9 @@ test('writeOauth2ProxyConfig retains its listener when the upstream is disabled'
 });
 
 test('writeOauth2ProxyConfig uses the resolved callback URL', (t) => {
-  const config = resolvedConfig(t);
   const callback = 'https://auth.local.test:8443/session/callback';
-  const resolved = {
-    ...config,
-    app: {
-      ...config.app,
-      client: { ...config.app.client, redirectUri: callback },
-    },
-  };
-  writeOauth2ProxyConfig(resolved);
+  const config = resolvedConfig(t, { client: { redirectUri: callback } });
+  writeOauth2ProxyConfig(config);
   const proxy = parseKeyValueConfig(
     readGenerated(config, './oauth2-proxy.toml'),
   );
@@ -1605,7 +1619,7 @@ test('writeOauth2ProxyConfig uses the public IdP host with host-only application
   });
   writeOauth2ProxyConfig(config);
   const oauth2 = readGenerated(config, './oauth2-proxy.toml');
-  assert.match(oauth2, /login_url = "https:\/\/idp\.local\.test:9443\/auth"/);
+  assert.match(oauth2, /oidc_issuer_url = "https:\/\/idp\.local\.test:9443"/);
   assert.match(
     oauth2,
     /whitelist_domains = \["app\.local\.test", "app\.local\.test:9443", "idp\.local\.test:9443"\]/,

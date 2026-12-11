@@ -29,8 +29,8 @@ vite
 ```
 
 By default, you can reach the app at `https://localhost:9001`. You will be
-redirected to Dex to sign in. The default username and password is
-`user@example.com` and `pass`.
+redirected to `https://idp.localhost:9001` to sign in. The default username and
+password is `user@example.com` and `visage-password`.
 
 ## Why Visage
 
@@ -98,11 +98,11 @@ visage({
 
 ### External IdPs
 
-The default IdP, Dex, can be replaced with an external OIDC provider:
+To use an external OIDC provider, configure its issuer:
 
 ```ts
 visage({
-  idp: { issuer: 'https://idp.example.test' },
+  client: { issuer: 'https://idp.example.test' },
 });
 ```
 

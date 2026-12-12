@@ -278,7 +278,9 @@ test('writeComposeConfig renders base services and custom services', (t) => {
       read_only: true,
     },
   ]);
-  assert.deepEqual(compose.services.dex.secrets, ['VISAGE_APP_CLIENT_SECRET']);
+  assert.deepEqual(compose.services.dex.secrets, [
+    'VISAGE_LOGIN_LOCALHOST_APP_CLIENT_SECRET',
+  ]);
   assert.equal(compose.services.nginx.restart, 'always');
   assert.deepEqual(compose.services.nginx.environment, {
     OTEL_EXPORTER_OTLP_ENDPOINT: 'http://otelcol:4317',
@@ -339,7 +341,7 @@ test('writeComposeConfig renders base services and custom services', (t) => {
   ]);
   assert.deepEqual(compose.services.oauth2_proxy.secrets, [
     'OAUTH2_PROXY_COOKIE_SECRET',
-    'VISAGE_APP_CLIENT_SECRET',
+    'VISAGE_LOGIN_LOCALHOST_APP_CLIENT_SECRET',
   ]);
   assert.equal(compose.services.vite_loopback.image, DockerImages.socat.image);
   assert.equal(
@@ -410,8 +412,8 @@ test('writeComposeConfig renders base services and custom services', (t) => {
     VISAGE_EDGE_KEY: {
       environment: 'VISAGE_EDGE_KEY',
     },
-    VISAGE_APP_CLIENT_SECRET: {
-      environment: 'VISAGE_APP_CLIENT_SECRET',
+    VISAGE_LOGIN_LOCALHOST_APP_CLIENT_SECRET: {
+      environment: 'VISAGE_LOGIN_LOCALHOST_APP_CLIENT_SECRET',
     },
   });
 });
@@ -443,7 +445,7 @@ test('writeComposeConfig declares environment-backed secrets used by services', 
   writeComposeConfig(config);
   const compose = parse(readGenerated(config, config.files.compose));
   assert.deepEqual(compose.services.api.secrets, [
-    'VISAGE_APP_CLIENT_SECRET',
+    'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
     'API_TOKEN',
     'SHARED_TOKEN',
   ]);
@@ -453,7 +455,9 @@ test('writeComposeConfig declares environment-backed secrets used by services', 
   assert.deepEqual(compose.secrets, {
     API_TOKEN: { environment: 'API_TOKEN' },
     SHARED_TOKEN: { environment: 'SHARED_TOKEN' },
-    VISAGE_APP_CLIENT_SECRET: { environment: 'VISAGE_APP_CLIENT_SECRET' },
+    VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET: {
+      environment: 'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
+    },
     VISAGE_EDGE_KEY: { environment: 'VISAGE_EDGE_KEY' },
     OAUTH2_PROXY_COOKIE_SECRET: { environment: 'OAUTH2_PROXY_COOKIE_SECRET' },
   });
@@ -606,7 +610,8 @@ test('writeDexConfig renders default OIDC, client, and session settings', (t) =>
     {
       id: 'https://app.local.test:9443',
       name: 'app',
-      secret: '{{ file.Read "/run/secrets/VISAGE_APP_CLIENT_SECRET" }}',
+      secret:
+        '{{ file.Read "/run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET" }}',
       refreshTokenLifetime: 'session',
       postLogoutRedirectURIs: ['https://app.local.test:9443'],
       redirectURIs: ['https://app.local.test:9443/session/callback'],
@@ -637,15 +642,16 @@ test('writeDexConfig registers confidential and public service clients', (t) => 
   assert.deepEqual(dex.staticClients.slice(1), [
     {
       id: 'metrics',
-      name: 'grafana',
-      secret: '{{ file.Read "/run/secrets/VISAGE_GRAFANA_CLIENT_SECRET" }}',
+      name: 'metrics',
+      secret:
+        '{{ file.Read "/run/secrets/VISAGE_IDP_LOCALHOST_METRICS_CLIENT_SECRET" }}',
       refreshTokenLifetime: 'session',
       redirectURIs: ['https://g.localhost:9443/login/generic_oauth'],
       postLogoutRedirectURIs: ['https://g.localhost:9443/signed-out'],
     },
     {
       id: 'public-app',
-      name: 'public_app',
+      name: 'public-app',
       public: true,
       refreshTokenLifetime: 'session',
       redirectURIs: ['https://app.local.test:9443/session/callback'],
@@ -1420,7 +1426,7 @@ test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret',
   assert.equal(oauth2Proxy.client_secret, undefined);
   assert.equal(
     oauth2Proxy.client_secret_file,
-    '/run/secrets/VISAGE_APP_CLIENT_SECRET',
+    '/run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
   );
   assert.equal(oauth2Proxy.cookie_secret, undefined);
   assert.equal(

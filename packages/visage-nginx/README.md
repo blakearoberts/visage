@@ -9,35 +9,39 @@ and authorization flows.
 http {
     resolver 127.0.0.11 ipv6=off; # Docker DNS
     js_engine qjs;
+    js_shared_dict_zone zone=client_secrets:32k;
     js_import visage from /etc/nginx/visage/index.js;
 
     server {
         listen 80;
-
         include /etc/nginx/visage/session.conf;
 
         location / {
             js_access        visage.session;
+
             proxy_set_header Cookie "";
-            proxy_pass       http://resource;
+            proxy_set_header Authorization $visage_authorization;
+            proxy_pass       http://app;
         }
 
         location /public/ {
             proxy_set_header Cookie "";
+            proxy_set_header Authorization "";
             proxy_pass       http://assets;
         }
 
         location /api/ {
             js_access visage.exchange;
 
-            set $exchange_endpoint  http://dex.localhost:5556/token;
-            set $exchange_connector session-issuer;
+            set $client_secret_file /run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET;
+            set $exchange_connector dex-issuer;
+            set $exchange_endpoint  http://idp.localhost/token;
+            set $visage_exchange    id;
+            set $visage_forward     access;
 
-            set $visage_exchange id;
-            set $visage_forward  access;
-            set $upstream_origin http://resources.localhost;
             proxy_set_header     Cookie "";
             proxy_set_header     Authorization $visage_authorization;
+            set $upstream_origin http://resources;
             proxy_pass           $upstream_origin;
         }
     }
@@ -54,7 +58,8 @@ See the [E2E harness](./test-e2e/nginx.conf) for the full NGINX configuration.
 include /etc/nginx/visage/session.conf;
 
 location / {
-    js_access        visage.session;
+    js_access visage.session;
+
     proxy_set_header Cookie "";
     proxy_pass       http://app;
 }
@@ -63,23 +68,32 @@ location / {
 ### Token Exchange
 
 Set `$visage_exchange` to the subject token kind and `$visage_forward` to the
-requested token kind (`id` or `access`). Mount the client secret for
-`$public_origin` at `/run/secrets/VISAGE_APP_CLIENT_SECRET`.
+requested token kind. The subject token is exchanged for the requested token.
+The request token is forwarded to the upstream.
 
 ```nginx
-include /etc/nginx/visage/session.conf;
+js_shared_dict_zone zone=client_secrets:32k;
 
-location /api/ {
-    js_access visage.exchange;
+server {
+    listen 80;
+    include /etc/nginx/visage/session.conf;
 
-    set $exchange_endpoint  http://dex.localhost:5556/token;
-    set $exchange_connector session-issuer;
+    set $public_origin      http://localhost;
+    set $client_secret_file /run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET;
+    set $exchange_endpoint  http://idp.localhost/token;
+    set $exchange_connector dex-issuer;
 
-    set $visage_exchange id;
-    set $visage_forward  access;
-    set $upstream_origin http://resources.localhost;
-    proxy_set_header     Cookie "";
-    proxy_set_header     Authorization $visage_authorization;
-    proxy_pass           $upstream_origin;
+    location /api/ {
+        js_access visage.exchange;
+
+        set $visage_exchange id;
+        set $visage_forward  access;
+
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization $visage_authorization;
+
+        set $upstream_origin http://resources;
+        proxy_pass           $upstream_origin;
+    }
 }
 ```

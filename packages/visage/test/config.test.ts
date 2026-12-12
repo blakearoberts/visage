@@ -170,7 +170,7 @@ test('resolveConfig adds custom secrets without replacing managed secrets', (t) 
   assert.deepEqual(config.services.api.secrets, ['API_TOKEN']);
   assert.equal(config.services.api.read_only, false);
   assert.deepEqual(config.services.dex.secrets, [
-    'VISAGE_APP_CLIENT_SECRET',
+    'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
     'DEX_TOKEN',
   ]);
   assert.equal(config.services.dex.read_only, false);
@@ -180,7 +180,7 @@ test('resolveConfig adds custom secrets without replacing managed secrets', (t) 
   ]);
   assert.deepEqual(config.services.oauth2_proxy.secrets, [
     'OAUTH2_PROXY_COOKIE_SECRET',
-    'VISAGE_APP_CLIENT_SECRET',
+    'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
     'PROXY_TOKEN',
   ]);
 });
@@ -1369,7 +1369,10 @@ test('resolveOptions applies public defaults', () => {
     staticClients: [options.client],
   });
   assert.equal(options.client.issuer, 'https://idp.localhost:9001');
-  assert.match(options.secrets.VISAGE_APP_CLIENT_SECRET, /^[A-Za-z0-9_-]{43}$/);
+  assert.match(
+    options.secrets.VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET,
+    /^[A-Za-z0-9_-]{43}$/,
+  );
   assert.deepEqual(options.scopes, ['openid', 'offline_access']);
   assert.partialDeepStrictEqual(options.client, {
     id: 'https://localhost:9001',
@@ -1486,17 +1489,20 @@ test('resolveOptions resolves service client defaults and overrides', () => {
     issuer: 'https://idp.localhost:9443',
     id: 'metrics',
     secret: 'metrics-secret',
-    name: 'grafana',
+    name: 'metrics',
     public: false,
     redirectUris: ['https://g.localhost:9443/login/generic_oauth'],
     postLogoutRedirectUris: ['https://g.localhost:9443'],
   });
   assert.ok(options.services.native.client);
   assert.ok(options.services.public_app.client);
-  assert.equal(options.secrets.VISAGE_PUBLIC_APP_CLIENT_SECRET, undefined);
+  assert.equal(
+    options.secrets.VISAGE_IDP_LOCALHOST_PUBLIC_APP_CLIENT_SECRET,
+    undefined,
+  );
   assert.equal(options.services.native.client, options.client);
   assert.deepEqual(options.services.native.secrets, [
-    'VISAGE_APP_CLIENT_SECRET',
+    'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
   ]);
   assert.deepEqual(options.services.public_app.client, {
     name: 'public_app',
@@ -1506,6 +1512,35 @@ test('resolveOptions resolves service client defaults and overrides', () => {
     redirectUris: ['https://public.local.test:9443/session/callback'],
     postLogoutRedirectUris: ['https://public.local.test:9443'],
   });
+});
+
+test('resolveOptions uses workload names for URL client IDs', () => {
+  const origin = 'https://localhost:9001';
+  const { client, services } = resolveOptions({
+    client: { id: origin },
+    services: { reports: { client: { id: origin + '/reports' } } },
+  });
+  assert.equal(client.name, 'app');
+  assert.equal(services.reports.client?.id, origin + '/reports');
+  assert.deepEqual(services.reports.secrets, [
+    'VISAGE_IDP_LOCALHOST_REPORTS_CLIENT_SECRET',
+  ]);
+});
+
+test('resolveOptions rejects distinct clients with the same secret name', () => {
+  for (const client of [
+    { id: 'Web' },
+    { id: 'web', issuer: 'https://login.example/two' },
+  ]) {
+    assert.throws(
+      () =>
+        resolveOptions({
+          client: { id: 'web', issuer: 'https://login.example/one' },
+          services: { reports: { client } },
+        }),
+      /OAuth client secret names must be unique/,
+    );
+  }
 });
 
 test('resolveOptions shares clients by effective issuer and ID', () => {
@@ -1520,13 +1555,21 @@ test('resolveOptions shares clients by effective issuer and ID', () => {
     },
   });
   assert.equal(services.shared.client, client);
+  assert.deepEqual(services.shared.secrets, [
+    'VISAGE_IDP_LOCALHOST_WEB_CLIENT_SECRET',
+  ]);
+  assert.deepEqual(services.app.secrets, [
+    'VISAGE_IDP_LOCALHOST_CONSTRUCTOR_CLIENT_SECRET',
+  ]);
   assert.equal(services.app.client?.id, 'constructor');
   assert.equal(services.worker.client?.id, 'https://localhost:9001');
   assert.equal(services.second.client, services.worker.client);
-  assert.deepEqual(services.second.secrets, ['VISAGE_WORKER_CLIENT_SECRET']);
+  assert.deepEqual(services.second.secrets, [
+    'VISAGE_IDP_LOCALHOST_WORKER_CLIENT_SECRET',
+  ]);
   assert.equal(services.external.client?.issuer, 'https://other.example');
   assert.deepEqual(services.external.secrets, [
-    'VISAGE_EXTERNAL_CLIENT_SECRET',
+    'VISAGE_OTHER_EXAMPLE_WEB_CLIENT_SECRET',
   ]);
 });
 

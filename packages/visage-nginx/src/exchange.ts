@@ -3,35 +3,46 @@ import querystring from 'querystring';
 
 import type { Context, Credential } from './types.ts';
 
+function clientSecretFromFile(path: string) {
+  const cached = ngx.shared.client_secrets.get(path);
+  if (cached !== undefined) return cached;
+  const secret = fs.readFileSync(path, 'utf8');
+  ngx.shared.client_secrets.set(path, secret);
+  return secret;
+}
+
 export async function exchange(ctx: Context, next: () => Promise<void>) {
   const { credential = {}, variables } = ctx;
   const audience = variables.upstream_origin;
   const clientId = variables.public_origin;
-  const connector = variables.exchange_connector;
-  const endpoint = variables.exchange_endpoint;
   const subject =
     variables.visage_exchange === 'id'
       ? credential.id_token
       : variables.visage_exchange === 'access'
         ? credential.access_token
         : undefined;
-  if (!audience || !clientId || !connector || !endpoint || !subject) {
+  if (
+    !audience ||
+    !clientId ||
+    !subject ||
+    !variables.exchange_endpoint ||
+    !variables.client_secret_file
+  ) {
     throw new Error('Missing token exchange configuration');
   }
 
-  const secret = fs.readFileSync(
-    '/run/secrets/VISAGE_APP_CLIENT_SECRET',
-    'utf8',
-  );
+  const secret = clientSecretFromFile(variables.client_secret_file);
   const credentials = `${encodeURIComponent(clientId)}:${encodeURIComponent(secret)}`;
-  const response = await ngx.fetch(endpoint, {
+  const response = await ngx.fetch(variables.exchange_endpoint, {
     method: 'POST',
     headers: {
       Authorization: 'Basic ' + Buffer.from(credentials).toString('base64'),
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: querystring.stringify({
-      connector_id: connector,
+      ...(variables.exchange_connector === undefined
+        ? {}
+        : { connector_id: variables.exchange_connector }),
       grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
       requested_token_type: `urn:ietf:params:oauth:token-type:${variables.visage_forward}_token`,
       scope: `audience:server:client_id:${audience}`,

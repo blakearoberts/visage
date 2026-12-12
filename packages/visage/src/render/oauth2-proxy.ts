@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { VisageConfig } from '../config.ts';
+import { clientSecretName, type VisageConfig } from '../config.ts';
 
 const LogTimestamp =
   'timestamp="{{slice .Timestamp 0 4}}-{{slice .Timestamp 5 7}}-{{slice .Timestamp 8 10}}T{{slice .Timestamp 11}}Z"';
@@ -38,7 +38,7 @@ function renderOauth2ProxyConfig(config: VisageConfig): string {
     code_challenge_method: 'S256',
     client_secret_file: config.app.client.public
       ? '/dev/null'
-      : '/run/secrets/VISAGE_APP_CLIENT_SECRET',
+      : `/run/secrets/${clientSecretName(config.app.client)}`,
     ...config.app.cookie,
     cookie_secret_file: '/run/secrets/OAUTH2_PROXY_COOKIE_SECRET',
     cookie_httponly: true,

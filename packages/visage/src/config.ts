@@ -305,18 +305,24 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
   };
 }
 
+export function clientSecretName({ issuer, name }: ResolvedClient): string {
+  const hostname = new URL(issuer).hostname.replaceAll('.', '_').toUpperCase();
+  return `VISAGE_${hostname}_${name.toUpperCase()}_CLIENT_SECRET`;
+}
+
 function resolveClient(
   issuer: string,
   name: string,
   origin: string,
   { redirectUri, ...options }: VisageOIDCClient | VisageOAuthClient = {},
 ): ResolvedClient {
+  const id = options.id ?? origin;
   return {
     public: false,
     ...options,
     issuer: options.issuer ?? issuer,
-    id: options.id ?? origin,
-    name,
+    id,
+    name: /^[a-zA-Z0-9_.-]+$/.test(id) ? id : name,
     redirectUris: [redirectUri ?? `${origin}/session/callback`],
     postLogoutRedirectUris:
       'postLogoutRedirectUri' in options && options.postLogoutRedirectUri
@@ -373,16 +379,17 @@ function resolveClients(
       ...new Set([...postLogoutRedirectUris, ...client.postLogoutRedirectUris]),
     ]);
   }
+  const secrets: Record<string, string> = {};
+  for (const client of Object.values(clients).flatMap(Object.values)) {
+    if (client.public) continue;
+    const name = clientSecretName(client);
+    if (Object.hasOwn(secrets, name)) {
+      throw new Error('OAuth client secret names must be unique');
+    }
+    secrets[name] = client.secret ?? randomBytes(32).toString('base64url');
+  }
   return {
-    secrets: Object.fromEntries(
-      Object.values(clients)
-        .flatMap(Object.values)
-        .filter((client) => !client.public)
-        .map((client) => [
-          `VISAGE_${client.name.toUpperCase()}_CLIENT_SECRET`,
-          client.secret ?? randomBytes(32).toString('base64url'),
-        ]),
-    ),
+    secrets,
     client: app,
     services: Object.fromEntries(
       Object.entries(options.services ?? {}).map(
@@ -398,10 +405,7 @@ function resolveClients(
               ...service,
               client: shared,
               ...(!shared.public && {
-                secrets: [
-                  `VISAGE_${shared.name.toUpperCase()}_CLIENT_SECRET`,
-                  ...(service.secrets ?? []),
-                ],
+                secrets: [clientSecretName(shared), ...(service.secrets ?? [])],
               }),
             },
           ] as const;
@@ -546,7 +550,7 @@ function resolveDexConfig(
       ...(client.public
         ? { public: true }
         : {
-            secret: `{{ file.Read "/run/secrets/VISAGE_${client.name.toUpperCase()}_CLIENT_SECRET" }}`,
+            secret: `{{ file.Read "/run/secrets/${clientSecretName(client)}" }}`,
           }),
       refreshTokenLifetime: 'session',
       redirectURIs: client.redirectUris,
@@ -609,9 +613,7 @@ function resolveServicesConfig(
             mounts: { ...BaseServiceDex.mounts, ...dex.mounts },
             secrets: [
               ...options.dex.staticClients.flatMap((client) =>
-                client.public
-                  ? []
-                  : [`VISAGE_${client.name.toUpperCase()}_CLIENT_SECRET`],
+                client.public ? [] : [clientSecretName(client)],
               ),
               ...(dex.secrets ?? []),
             ],
@@ -660,7 +662,7 @@ function resolveServicesConfig(
       mounts: { ...BaseServiceOAuth2Proxy.mounts, ...oauth2_proxy.mounts },
       secrets: [
         ...BaseServiceOAuth2Proxy.secrets,
-        ...(options.client.public ? [] : ['VISAGE_APP_CLIENT_SECRET']),
+        ...(options.client.public ? [] : [clientSecretName(options.client)]),
         ...(oauth2_proxy.secrets ?? []),
       ],
       upstream: {

@@ -347,7 +347,7 @@ function resolveClients(
     options.client?.issuer ??
     `https://${options.services?.dex?.host ?? BaseServiceDex.host}:${port}`;
   const app = resolveClient(issuer, 'app', origin, {
-    end_session_endpoint: issuer.replace(/\/+$/, '') + '/logout',
+    end_session_endpoint: issuer.replace(/(?<!\/)\/+$/, '') + '/logout',
     ...options.client,
   });
   const {

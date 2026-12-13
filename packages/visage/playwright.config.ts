@@ -38,9 +38,9 @@ export default defineConfig({
   },
   reporter: [
     ['list'],
-    ['./tests/log-reporter.ts', { outputFile: 'test-results/logs.jsonl' }],
+    ['./test-e2e/log-reporter.ts', { outputFile: 'test-results/logs.jsonl' }],
   ],
-  testDir: 'tests',
+  testDir: 'test-e2e',
   fullyParallel: true,
   workers: process.env.CI === 'true' ? '100%' : undefined,
   expect: { toPass: { timeout: 10_000, intervals: [200] } },

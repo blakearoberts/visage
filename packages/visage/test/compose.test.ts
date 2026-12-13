@@ -21,14 +21,18 @@ test('startCompose reuses generated secrets and honors environment overrides', a
   const { startCompose } = await import('../src/compose.ts');
   const config = resolveConfig({
     ...resolveOptions({
-      services: { worker: { client: { secret: 'worker-secret' } } },
+      services: {
+        worker: { client: { id: 'worker', secret: 'worker-secret' } },
+      },
     }),
     dir: 'compose-test',
     appPort: 6173,
   });
   const previousSecrets = {
-    VISAGE_APP_CLIENT_SECRET: process.env.VISAGE_APP_CLIENT_SECRET,
-    VISAGE_WORKER_CLIENT_SECRET: process.env.VISAGE_WORKER_CLIENT_SECRET,
+    VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET:
+      process.env.VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET,
+    VISAGE_IDP_LOCALHOST_WORKER_CLIENT_SECRET:
+      process.env.VISAGE_IDP_LOCALHOST_WORKER_CLIENT_SECRET,
     OAUTH2_PROXY_COOKIE_SECRET: process.env.OAUTH2_PROXY_COOKIE_SECRET,
     VISAGE_EDGE_KEY: process.env.VISAGE_EDGE_KEY,
   };
@@ -55,8 +59,8 @@ test('startCompose reuses generated secrets and honors environment overrides', a
   try {
     startCompose(config);
 
-    process.env.VISAGE_APP_CLIENT_SECRET = 'env-app-secret';
-    process.env.VISAGE_WORKER_CLIENT_SECRET = 'env-worker-secret';
+    process.env.VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET = 'env-app-secret';
+    process.env.VISAGE_IDP_LOCALHOST_WORKER_CLIENT_SECRET = 'env-worker-secret';
     startCompose(config);
 
     const [first, second] = environments;
@@ -71,10 +75,22 @@ test('startCompose reuses generated secrets and honors environment overrides', a
     );
     assert.equal(first?.VISAGE_EDGE_KEY, config.secrets.VISAGE_EDGE_KEY);
     assert.equal(second?.VISAGE_EDGE_KEY, config.secrets.VISAGE_EDGE_KEY);
-    assert.equal(first?.VISAGE_APP_CLIENT_SECRET, config.app.client.secret);
-    assert.equal(first?.VISAGE_WORKER_CLIENT_SECRET, 'worker-secret');
-    assert.equal(second?.VISAGE_APP_CLIENT_SECRET, 'env-app-secret');
-    assert.equal(second?.VISAGE_WORKER_CLIENT_SECRET, 'env-worker-secret');
+    assert.equal(
+      first?.VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET,
+      config.secrets.VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET,
+    );
+    assert.equal(
+      first?.VISAGE_IDP_LOCALHOST_WORKER_CLIENT_SECRET,
+      'worker-secret',
+    );
+    assert.equal(
+      second?.VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET,
+      'env-app-secret',
+    );
+    assert.equal(
+      second?.VISAGE_IDP_LOCALHOST_WORKER_CLIENT_SECRET,
+      'env-worker-secret',
+    );
   } finally {
     openSyncMock.mock.restore();
     spawnSyncMock.mock.restore();

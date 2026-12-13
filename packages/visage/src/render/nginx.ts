@@ -23,6 +23,7 @@ http {
     js_import visage from /etc/nginx/visage/index.js;
     js_import edge_key from /etc/nginx/visage/edge-key.js;
     js_shared_dict_zone zone=edge_key:32k;
+    js_shared_dict_zone zone=client_secrets:32k;
     js_set $edge_key edge_key;
 
     <%_ if (it.telemetry) { %>
@@ -88,7 +89,7 @@ http {
 
     <%_ for (const upstream of it.upstreams) { %>
     <%_ if (upstream.http) { %>
-    <%~ it.indentHttp(upstream.http).trimStart() %>
+    <%~ it.indent(upstream.http).trimStart() %>
     <%_ } %>
 
     upstream <%~ upstream.name %> {
@@ -122,7 +123,7 @@ http {
 
         access_log /var/log/nginx/access.log access_log_format;
 
-        <%_ if (server.host === it.appHost) { %>
+        <%_ if (server.host === it.host) { %>
         include /etc/nginx/visage/session.conf;
         <%_ if (it.endSessionEndpoint) { %>
         set $end_session_endpoint <%~ it.endSessionEndpoint %>;
@@ -190,18 +191,18 @@ export function writeNginxAssets(config: VisageConfig): void {
   writeFileSync(file, render, 'utf-8');
 }
 
-function indentHttp(http: string): string {
-  const lines = http.split('\n');
+function indent(text: string, amount = 4): string {
+  const lines = text.split('\n');
   const indent = Math.min(
     ...lines.filter((line) => line.trim()).map((line) => line.search(/\S/)),
   );
   return lines
-    .map((line) => (line.trim() ? '    ' + line.slice(indent) : ''))
+    .map((line) => (line.trim() ? ' '.repeat(amount) + line.slice(indent) : ''))
     .join('\n')
     .replace(/^\n+|\n+$/g, '');
 }
 
-function resolveNginxConfig(config: VisageConfig) {
+function renderNginxConfig(config: VisageConfig): string {
   const origin = `https://${config.app.host}:${config.app.port}`;
   const referer = `~^${origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([/?#]|$)`;
   const proxy = config.services.oauth2_proxy.upstream!;
@@ -215,19 +216,19 @@ function resolveNginxConfig(config: VisageConfig) {
       ([name, upstream]) => [name, upstream, config.app.host] as const,
     ),
   ];
-  return {
-    indentHttp,
+  return new Eta({ autoTrim: false }).renderString(template, {
+    indent,
     origin,
     referer,
     telemetry: config.telemetry,
-    appHost: config.app.host,
+    host: config.app.host,
     cookieName: JSON.stringify(config.app.cookie.cookie_name),
     proxyOrigin: `${proxy.scheme}://${proxy.host}:${proxy.port}`,
     endSessionEndpoint:
-      config.oidc.end_session_endpoint &&
-      JSON.stringify(config.oidc.end_session_endpoint),
+      config.app.client.end_session_endpoint &&
+      JSON.stringify(config.app.client.end_session_endpoint),
     postLogoutRedirectUri: JSON.stringify(
-      config.app.client.postLogoutRedirectUri,
+      config.app.client.postLogoutRedirectUris[0],
     ),
     upstreams: upstreams.map(([name, upstream]) => ({
       name,
@@ -255,12 +256,5 @@ function resolveNginxConfig(config: VisageConfig) {
           })),
         ),
     })),
-  };
-}
-
-function renderNginxConfig(config: VisageConfig): string {
-  return new Eta({ autoTrim: false }).renderString(
-    template,
-    resolveNginxConfig(config),
-  );
+  });
 }

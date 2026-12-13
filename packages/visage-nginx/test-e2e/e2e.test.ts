@@ -45,7 +45,9 @@ describe('sessions and exchange', () => {
     temp = mkdtempSync(join(tmpdir(), 'visage-nginx-'));
     cookieFile = join(temp, 'session');
 
-    const results = join('test-results', env.COMPOSE_PROJECT_NAME);
+    const output = join(import.meta.dirname, '..', 'test-results');
+    rmSync(output, { recursive: true, force: true });
+    const results = join(output, env.COMPOSE_PROJECT_NAME);
     mkdirSync(results, { recursive: true });
     log = openSync(join(results, 'compose.log'), 'w');
 

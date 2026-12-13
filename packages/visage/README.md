@@ -29,8 +29,8 @@ vite
 ```
 
 By default, you can reach the app at `https://localhost:9001`. You will be
-redirected to Dex to sign in. The default username and password is
-`user@example.com` and `pass`.
+redirected to `https://idp.localhost:9001` to sign in. The default username and
+password is `user@example.com` and `visage-password`.
 
 ## Why Visage
 
@@ -199,24 +199,24 @@ the upstream intentionally handles cross-site browser requests itself. See
 
 ### External IdPs
 
-The default IdP, Dex, can be replaced with an external OIDC provider:
+Set the app client’s issuer to use an external OIDC provider:
 
 ```ts
 visage({
-  idp: { issuer: 'https://idp.example.test/oauth2/default' },
+  client: { issuer: 'https://idp.example.test/oauth2/default' },
 });
 ```
 
 Register the application's public `/session/callback` URL with the provider. Use
 `/session/login` to start a session and `/session/logout` to end it.
 
-Configure `authorization`, `token`, or `jwks` only when the provider endpoints
-must be rendered explicitly instead of discovered from the issuer. Configure
+Set all three of `authorization`, `token`, and `jwks` to skip discovery. If any
+are omitted, OAuth2 Proxy discovers all three from the issuer. Configure
 `end_session_endpoint` when the provider supports OIDC end-session redirects.
 
 Visage delegates principal admission to the identity provider and configures
 OAuth2 Proxy to accept any non-empty email asserted by that issuer. With managed
-Dex, `idp.users` is the complete eligible user list. With an external IdP, its
+Dex, `dex.users` is the complete eligible user list. With an external IdP, its
 client registration and application-assignment policy must ensure every identity
 that can obtain an OIDC response for the Visage client is intended to access the
 local application; Visage does not apply an additional email-domain allowlist.

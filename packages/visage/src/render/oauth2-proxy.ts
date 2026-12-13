@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { VisageConfig } from '../config.ts';
+import { clientSecretName, type VisageConfig } from '../config.ts';
 
 const LogTimestamp =
   'timestamp="{{slice .Timestamp 0 4}}-{{slice .Timestamp 5 7}}-{{slice .Timestamp 8 10}}T{{slice .Timestamp 11}}Z"';
@@ -19,28 +19,26 @@ export function writeOauth2ProxyConfig(config: VisageConfig): void {
 
 function renderOauth2ProxyConfig(config: VisageConfig): string {
   const port = config.services.oauth2_proxy.upstream!.port;
+  const { issuer, authorization, token, jwks } = config.app.client;
   const data = {
     http_address: `127.0.0.1:${port}`,
     metrics_address: '0.0.0.0:4181',
     provider: 'oidc',
-    oidc_issuer_url: config.oidc.issuer,
-    ...(config.oidc.algs === undefined
-      ? {}
-      : { oidc_enabled_signing_algs: config.oidc.algs }),
-    ...('authorization' in config.oidc
+    oidc_issuer_url: issuer,
+    ...(authorization && token && jwks
       ? {
           skip_oidc_discovery: true,
-          login_url: config.oidc.authorization,
-          redeem_url: config.oidc.token,
-          oidc_jwks_url: config.oidc.jwks,
+          login_url: authorization,
+          redeem_url: token,
+          oidc_jwks_url: jwks,
         }
       : {}),
-    redirect_url: config.app.client.redirectUri,
+    redirect_url: config.app.client.redirectUris[0],
     client_id: config.app.client.id,
     code_challenge_method: 'S256',
     client_secret_file: config.app.client.public
       ? '/dev/null'
-      : '/run/secrets/VISAGE_APP_CLIENT_SECRET',
+      : `/run/secrets/${clientSecretName(config.app.client)}`,
     ...config.app.cookie,
     cookie_secret_file: '/run/secrets/OAUTH2_PROXY_COOKIE_SECRET',
     cookie_httponly: true,
@@ -48,20 +46,18 @@ function renderOauth2ProxyConfig(config: VisageConfig): string {
     cookie_samesite: 'lax',
     cookie_csrf_per_request: true,
     cookie_csrf_per_request_limit: 16,
-    oidc_email_claim: config.app.client.scopes.includes('email')
-      ? 'email'
-      : 'sub',
+    oidc_email_claim: config.app.scopes.includes('email') ? 'email' : 'sub',
     email_domains: ['*'],
     whitelist_domains: [
       ...new Set([
         config.app.host,
         `${config.app.host}:${config.app.port}`,
-        ...(config.oidc.end_session_endpoint
-          ? [new URL(config.oidc.end_session_endpoint).host]
+        ...(config.app.client.end_session_endpoint
+          ? [new URL(config.app.client.end_session_endpoint).host]
           : []),
       ]),
     ] satisfies string[],
-    scope: config.app.client.scopes.join(' '),
+    scope: config.app.scopes.join(' '),
     reverse_proxy: true,
     trusted_proxy_ips: ['127.0.0.1'],
     set_xauthrequest: true,

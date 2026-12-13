@@ -8,11 +8,10 @@ export default defineConfig({
     react(),
     visage({
       port: 9002,
-      idp: {
-        issuer: 'http://idp.localhost:5557/idp',
-        end_session_endpoint: 'http://idp.localhost:5557/idp/logout',
+      client: {
+        public: true,
+        issuer: 'http://idp.localhost:5557',
       },
-      client: { public: true },
       services: {
         whoami: { image: 'traefik/whoami' },
 

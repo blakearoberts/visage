@@ -118,23 +118,18 @@ sequenceDiagram
   Browser->>NGINX: GET /session/logout
   NGINX->>Proxy: GET /oauth2/auth
   opt refresh session
-    Proxy->>Dex: POST /dex/token
+    Proxy->>Dex: POST /token
     Dex-->>Proxy: 200 OK
   end
   Proxy-->>NGINX: 202 Accepted
   NGINX->>Proxy: proxy_pass GET /oauth2/sign_out
-  Proxy-->>NGINX: 302 /dex/logout?id_token_hint=...&post_logout_redirect_uri=...
+  Proxy-->>NGINX: 302 /logout?id_token_hint=...&post_logout_redirect_uri=...
   NGINX-->>Browser: pass
-  Browser->>NGINX: GET /dex/logout?id_token_hint=...&post_logout_redirect_uri=...
+  Browser->>NGINX: GET /logout?id_token_hint=...&post_logout_redirect_uri=...
   NGINX->>Dex: proxy_pass
-  Dex-->>NGINX: 302 /session/login?rd=/
+  Dex-->>NGINX: 302 /
   NGINX-->>Browser: pass
-  Browser->>NGINX: GET /session/login?rd=/
-  NGINX->>Proxy: proxy_pass
-  Proxy-->>NGINX: 302 /dex/auth
-  NGINX-->>Browser: pass
-  Browser->>NGINX: GET /dex/auth
-  NGINX->>Dex: proxy_pass
+  Browser->>NGINX: GET /
 ```
 
 ### Signout when app session refresh is rejected
@@ -148,16 +143,16 @@ sequenceDiagram
 
   Browser->>NGINX: GET /session/logout
   NGINX->>Proxy: GET /oauth2/auth
-  Proxy->>Dex: POST /dex/token
+  Proxy->>Dex: POST /token
   Dex-->>Proxy: 400 invalid_grant
   Proxy-->>NGINX: 401 Unauthorized
   alt Browser navigation
     NGINX-->>Browser: 302 /session/login?rd=/session/logout
     Browser->>NGINX: GET /session/login?rd=/session/logout
     NGINX->>Proxy: pass
-    Proxy-->>NGINX: 302 /dex/auth
+    Proxy-->>NGINX: 302 /auth
     NGINX-->>Browser: pass
-    Browser->>NGINX: GET /dex/auth
+    Browser->>NGINX: GET /auth
     NGINX->>Dex: pass
   else Fetch or XHR
     NGINX-->>Browser: 401 Unauthorized
@@ -180,16 +175,16 @@ sequenceDiagram
     NGINX-->>Browser: 302 /session/login?rd=/session/logout
     Browser->>NGINX: GET /session/login?rd=/session/logout
     NGINX->>Proxy: pass
-    Proxy-->>NGINX: 302 /dex/auth
+    Proxy-->>NGINX: 302 /auth
     NGINX-->>Browser: pass
-    Browser->>NGINX: GET /dex/auth
+    Browser->>NGINX: GET /auth
     NGINX->>Dex: pass
     opt Valid IdP session (ACF without credentials)
       Dex-->>NGINX: 302 /session/callback?code=...
       NGINX-->>Browser: pass
       Browser->>NGINX: GET /session/callback?code=...
       NGINX->>Proxy: pass
-      Proxy->>Dex: POST /dex/token
+      Proxy->>Dex: POST /token
       Dex-->>Proxy: 200 OK
       Proxy-->>NGINX: 302 /session/logout
       NGINX-->>Browser: pass
@@ -197,18 +192,13 @@ sequenceDiagram
       NGINX->>Proxy: GET /oauth2/auth
       Proxy-->>NGINX: 202 Accepted
       NGINX->>Proxy: proxy_pass GET /oauth2/sign_out
-      Proxy-->>NGINX: 302 /dex/logout?id_token_hint=...&post_logout_redirect_uri=...
+      Proxy-->>NGINX: 302 /logout?id_token_hint=...&post_logout_redirect_uri=...
       NGINX-->>Browser: pass
-      Browser->>NGINX: GET /dex/logout?id_token_hint=...&post_logout_redirect_uri=...
+      Browser->>NGINX: GET /logout?id_token_hint=...&post_logout_redirect_uri=...
       NGINX->>Dex: pass
-      Dex-->>NGINX: 302 /session/login?rd=/
+      Dex-->>NGINX: 302 /
       NGINX-->>Browser: pass
-      Browser->>NGINX: GET /session/login?rd=/
-      NGINX->>Proxy: pass
-      Proxy-->>NGINX: 302 /dex/auth
-      NGINX-->>Browser: pass
-      Browser->>NGINX: GET /dex/auth
-      NGINX->>Dex: pass
+      Browser->>NGINX: GET /
     end
   else Fetch or XHR
     NGINX-->>Browser: 401 Unauthorized

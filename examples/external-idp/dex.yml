@@ -1,4 +1,4 @@
-issuer: http://idp.localhost:5557/idp
+issuer: http://idp.localhost:5557
 storage:
   type: memory
 web:
@@ -12,7 +12,7 @@ staticClients:
     redirectURIs:
       - https://localhost:9002/session/callback
     postLogoutRedirectURIs:
-      - https://localhost:9002/
+      - https://localhost:9002
 enablePasswordDB: true
 staticPasswords:
   - email: user@example.com

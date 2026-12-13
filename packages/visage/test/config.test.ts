@@ -27,9 +27,8 @@ function resolveForTest(
   options: VisageOptions = {},
 ): { cache: string; config: VisageConfig } {
   const dir = tempCache(t);
-  const cache = join(options.dir ?? dir, '.visage');
   return {
-    cache,
+    cache: join(options.dir ?? dir, '.visage'),
     config: resolveConfig({
       ...resolveOptions({
         dir,
@@ -44,7 +43,7 @@ function resolveForTest(
 
 test('resolveConfig isolates services and adds explicit shared networks', (t) => {
   const { config } = resolveForTest(t, {
-    idp: { users: [] },
+    dex: {},
     telemetry: {},
     services: {
       nginx: { networks: ['edge'] },
@@ -69,7 +68,7 @@ test('resolveConfig isolates services and adds explicit shared networks', (t) =>
 
 test('resolveConfig preserves network modes without network memberships', (t) => {
   const { config } = resolveForTest(t, {
-    idp: { users: [] },
+    dex: {},
     services: {
       offline: {
         image: 'example/offline',
@@ -101,6 +100,7 @@ test('resolveConfig enables the managed OpenTelemetry Collector', (t) => {
   const { config } = resolveForTest(t, { telemetry: {} });
 
   assert.equal(config.telemetry, true);
+  assert.deepEqual(config.services.nginx.depends_on, ['otelcol']);
   for (const name of ['nginx', 'oauth2_proxy', 'dex', 'otelcol']) {
     assert.deepEqual(config.services[name].logging, {
       driver: 'fluentd',
@@ -145,7 +145,7 @@ test('resolveConfig enables the managed OpenTelemetry Collector', (t) => {
 
 test('resolveConfig defaults to read-only filesystems unless managed secrets are required', (t) => {
   const { config } = resolveForTest(t, {
-    idp: { users: [] },
+    dex: {},
     services: { api: { image: 'example/api' } },
   });
   assert.equal(config.services.api.read_only, true);
@@ -157,7 +157,7 @@ test('resolveConfig defaults to read-only filesystems unless managed secrets are
 
 test('resolveConfig adds custom secrets without replacing managed secrets', (t) => {
   const { config } = resolveForTest(t, {
-    idp: { users: [] },
+    dex: {},
     services: {
       api: { image: 'example/api', secrets: ['API_TOKEN'] },
       dex: { secrets: ['DEX_TOKEN'] },
@@ -170,7 +170,7 @@ test('resolveConfig adds custom secrets without replacing managed secrets', (t) 
   assert.deepEqual(config.services.api.secrets, ['API_TOKEN']);
   assert.equal(config.services.api.read_only, false);
   assert.deepEqual(config.services.dex.secrets, [
-    'VISAGE_APP_CLIENT_SECRET',
+    'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
     'DEX_TOKEN',
   ]);
   assert.equal(config.services.dex.read_only, false);
@@ -180,14 +180,14 @@ test('resolveConfig adds custom secrets without replacing managed secrets', (t) 
   ]);
   assert.deepEqual(config.services.oauth2_proxy.secrets, [
     'OAUTH2_PROXY_COOKIE_SECRET',
-    'VISAGE_APP_CLIENT_SECRET',
+    'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
     'PROXY_TOKEN',
   ]);
 });
 
 test('resolveConfig preserves container security overrides', (t) => {
   const { config } = resolveForTest(t, {
-    idp: { users: [] },
+    dex: {},
     services: {
       nginx: {
         user: '1234:1234',
@@ -212,7 +212,7 @@ test('resolveConfig preserves container security overrides', (t) => {
 
 test('resolveConfig replaces managed mounts by target and preserves other defaults', (t) => {
   const { config } = resolveForTest(t, {
-    idp: { users: [] },
+    dex: {},
     services: { nginx: { mounts: { '/var/cache/nginx': { mode: 0o700 } } } },
   });
   assert.deepEqual(config.services.nginx.volumes, [
@@ -419,7 +419,7 @@ test('resolveConfig rejects collisions with built-in services and remotes', (t) 
   assert.throws(
     () =>
       resolveForTest(t, {
-        idp: { issuer: 'https://idp.example.test' },
+        client: { issuer: 'https://idp.example.test' },
         services: { idp: { image: 'example/idp' } },
       }),
     { message: 'Remote and service names must be distinct' },
@@ -438,13 +438,13 @@ test('resolveConfig preserves built-in routes when service ports are overridden'
   assert.equal(dex.host, '127.0.0.1');
   assert.equal(dex.port, 5558);
   assert.equal(dex.scheme, 'http');
-  assert.equal(dex.locations['/dex/'].auth.enabled, false);
-  assert.equal(dex.locations['/dex/'].csrf, false);
+  assert.equal(dex.locations['/'].auth.enabled, false);
+  assert.equal(dex.locations['/'].csrf, false);
   assert.equal(
-    dex.locations['/dex/'].headers.Cookie,
+    dex.locations['/'].headers.Cookie,
     'dex_session=$cookie_dex_session',
   );
-  assert.deepEqual(dex.locations['/dex/'].directives.limit_req, [
+  assert.deepEqual(dex.locations['/'].directives.limit_req, [
     'zone=dex_password burst=5 nodelay',
   ]);
   assert.ok(dex.http);
@@ -728,8 +728,9 @@ test('resolveConfig applies WebSocket proxy policy and explicit overrides', (t) 
 
 test('resolveConfig supports external IdP upstreams', (t) => {
   const { config } = resolveForTest(t, {
-    idp: {
-      issuer: 'http://idp.localhost:5557/idp',
+    dex: {},
+    client: {
+      issuer: 'http://idp.localhost:5557/idp/',
     },
   });
 
@@ -745,30 +746,16 @@ test('resolveConfig supports external IdP upstreams', (t) => {
   assert.equal(config.remotes.idp.scheme, 'http');
   assert.equal(config.remotes.idp.port, 5557);
   assert.deepEqual(config.remotes.idp.locations, {});
-  assert.equal(config.oidc.issuer, 'http://idp.localhost:5557/idp');
-  assert.equal(config.oidc.algs, undefined);
-  assert.equal(config.oidc.end_session_endpoint, undefined);
-});
-
-test('resolveConfig supports external IdP end-session endpoints', (t) => {
-  const { config } = resolveForTest(t, {
-    idp: {
-      issuer: 'http://idp.localhost:5557/idp',
-      end_session_endpoint: 'http://idp.localhost:5557/idp/logout',
-      algs: ['RS512'],
-    },
-  });
-
-  assert.deepEqual(config.oidc.algs, ['RS512']);
+  assert.equal(config.app.client.issuer, 'http://idp.localhost:5557/idp/');
   assert.equal(
-    config.oidc.end_session_endpoint,
+    config.app.client.end_session_endpoint,
     'http://idp.localhost:5557/idp/logout',
   );
 });
 
 test('resolveConfig uses issuer scheme for external IdP upstream defaults', (t) => {
   const { config } = resolveForTest(t, {
-    idp: {
+    client: {
       issuer: 'https://idp.example.test/idp',
     },
   });
@@ -780,11 +767,8 @@ test('resolveConfig uses issuer scheme for external IdP upstream defaults', (t) 
 
 test('resolveConfig omits external IdP upstream locations for root issuer paths', (t) => {
   const { config } = resolveForTest(t, {
-    idp: {
+    client: {
       issuer: 'https://idp.example.test',
-      authorization: '/oauth2/v2/authorize?prompt=login',
-      token: '/oauth2/v2/token',
-      jwks: '/oauth2/v2/jwks',
     },
   });
 
@@ -792,20 +776,16 @@ test('resolveConfig omits external IdP upstream locations for root issuer paths'
   assert.equal(config.remotes.idp.scheme, 'https');
   assert.equal(config.remotes.idp.port, 443);
   assert.deepEqual(config.remotes.idp.locations, {});
-  assert.equal(config.oidc.issuer, 'https://idp.example.test');
-  assert.ok('authorization' in config.oidc);
-  assert.equal(
-    config.oidc.authorization,
-    'https://idp.example.test/oauth2/v2/authorize?prompt=login',
-  );
-  assert.equal(config.oidc.token, 'https://idp.example.test/oauth2/v2/token');
-  assert.equal(config.oidc.jwks, 'https://idp.example.test/oauth2/v2/jwks');
+  assert.equal(config.app.client.issuer, 'https://idp.example.test');
+  assert.equal(config.app.client.authorization, undefined);
+  assert.equal(config.app.client.token, undefined);
+  assert.equal(config.app.client.jwks, undefined);
 });
 
 test('resolveConfig preserves managed service defaults for partial service overrides', (t) => {
   const { config } = resolveForTest(t, {
     telemetry: {},
-    idp: {
+    client: {
       issuer: 'http://idp.localhost:5557/idp',
     },
     services: {
@@ -984,7 +964,7 @@ test('resolveConfig applies CSRF defaults and overrides', (t) => {
   assert.equal(config.remotes.api.locations['/webhook/'].csrf, false);
   assert.equal(config.remotes.api.locations['/custom/'].csrf, false);
   assert.ok(config.services.dex.upstream);
-  assert.equal(config.services.dex.upstream.locations['/dex/'].csrf, false);
+  assert.equal(config.services.dex.upstream.locations['/'].csrf, false);
 });
 
 test('resolveConfig lets services and remotes override their own defaults', (t) => {
@@ -1017,9 +997,7 @@ test('resolveConfig lets services and remotes override their own defaults', (t) 
           '/': false,
           '/app/': {
             auth: { forward: 'access' },
-            headers: {
-              Upgrade: '$http_upgrade',
-            },
+            headers: { Upgrade: '$http_upgrade' },
           },
         },
       },
@@ -1071,10 +1049,7 @@ test('resolveConfig assembles managed services without changing resolved options
       upstream: { headers: { 'X-Example': 'value' } },
     },
   };
-  const options = resolveOptions({
-    telemetry: true,
-    services,
-  });
+  const options = resolveOptions({ telemetry: true, services });
   const config = resolveConfig({
     ...options,
     dir: tempCache(t),
@@ -1094,7 +1069,7 @@ test('resolveConfig assembles managed services without changing resolved options
   });
   assert.ok(config.services.dex.upstream);
   assert.equal(
-    config.services.dex.upstream.locations['/dex/'].headers['X-Example'],
+    config.services.dex.upstream.locations['/'].headers['X-Example'],
     'value',
   );
   assert.deepEqual(options.services, services);
@@ -1118,8 +1093,18 @@ test('resolveConfig preserves Dex defaults with upstream overrides', (t) => {
   });
   const dex = config.services.dex.upstream;
   assert.ok(dex);
-  assert.deepEqual(Object.keys(dex.locations), ['/dex/']);
-  const login = dex.locations['/dex/'];
+  assert.deepEqual(Object.keys(dex.locations), [
+    '/',
+    '= /token',
+    '= /userinfo',
+  ]);
+  for (const path of ['= /token', '= /userinfo']) {
+    assert.equal(
+      dex.locations[path].headers.Authorization,
+      '$http_authorization',
+    );
+  }
+  const login = dex.locations['/'];
   assert.equal(dex.host, '127.0.0.1');
   assert.equal(dex.port, 5556);
   assert.equal(dex.scheme, 'http');
@@ -1131,30 +1116,37 @@ test('resolveConfig preserves Dex defaults with upstream overrides', (t) => {
     'zone=dex_password burst=5 nodelay',
   ]);
   assert.ok(dex.http);
-  assert.match(dex.http, /~\^POST:\/dex\/auth\//);
+  assert.match(dex.http, /~\^POST:\/auth\//);
 });
 
-test('resolveConfig removes the Dex prefix and isolates the application session on public hosts', (t) => {
+test('resolveConfig uses the custom Dex host for authorization and logout and loopback for token and JWKS requests', (t) => {
   const { config } = resolveForTest(t, {
     services: { dex: { host: 'idp.local.test' } },
   });
   assert.deepEqual(config.hosts, ['app.local.test', 'idp.local.test']);
-  assert.equal(config.oidc.issuer, 'https://idp.local.test:9443');
-  assert.equal(config.oidc.authorization, 'https://idp.local.test:9443/auth');
+  assert.equal(config.app.client.issuer, 'https://idp.local.test:9443');
   assert.equal(
-    config.oidc.end_session_endpoint,
+    config.app.client.authorization,
+    'https://idp.local.test:9443/auth',
+  );
+  assert.equal(
+    config.app.client.end_session_endpoint,
     'https://idp.local.test:9443/logout',
   );
-  assert.equal(config.oidc.token, 'http://127.0.0.1:5556/token');
-  assert.equal(config.oidc.jwks, 'http://127.0.0.1:5556/keys');
+  assert.equal(config.app.client.token, 'http://127.0.0.1:5556/token');
+  assert.equal(config.app.client.jwks, 'http://127.0.0.1:5556/keys');
   assert.equal(
-    config.app.client.redirectUri,
+    config.app.client.redirectUris[0],
     'https://app.local.test:9443/session/callback',
   );
   assert.equal(config.app.cookie.cookie_name, '__Host-sess');
   assert.equal(config.app.cookie.cookie_domains, undefined);
   assert.ok(config.services.dex.upstream);
-  assert.deepEqual(Object.keys(config.services.dex.upstream.locations), ['/']);
+  assert.deepEqual(Object.keys(config.services.dex.upstream.locations), [
+    '/',
+    '= /token',
+    '= /userinfo',
+  ]);
   assert.equal(config.services.dex.upstream.locations['/'].auth.enabled, false);
   assert.ok(config.services.dex.upstream.http);
   assert.match(config.services.dex.upstream.http, /~\^POST:\/auth\//);
@@ -1186,6 +1178,7 @@ test('resolveConfig preserves backend addresses, paths, and independent authenti
     'api.dev.test',
     'worker.dev.test',
     'custom.dev.test',
+    'idp.localhost',
   ]);
   assert.equal(config.services.worker.host, 'worker.dev.test');
   assert.equal(config.services.worker.upstream, undefined);
@@ -1207,18 +1200,18 @@ test('resolveConfig preserves backend addresses, paths, and independent authenti
 
 test('resolveConfig preserves generated client secrets across repeated resolution', (t) => {
   const options = {
-    ...resolveOptions({
-      idp: { users: [] },
-      services: { api: { client: {} } },
-    }),
+    ...resolveOptions({ services: { api: { client: {} } } }),
     dir: tempCache(t),
     appPort: 6173,
   };
   const first = resolveConfig(options);
   const second = resolveConfig(options);
 
-  assert.deepEqual(first.app.client, options.client);
+  assert.partialDeepStrictEqual(first.app.client, options.client);
+  assert.equal(first.services.api.client?.token, undefined);
+  assert.equal(first.services.api.client?.jwks, undefined);
   assert.deepEqual(first.services.api.client, options.services.api.client);
+  assert.deepEqual(second.secrets, first.secrets);
   assert.deepEqual(second.app.client, first.app.client);
   assert.deepEqual(second.services.api.client, first.services.api.client);
 });
@@ -1269,7 +1262,7 @@ test('resolveConfig applies Dex defaults', (t) => {
 
 test('resolveConfig preserves Dex defaults with partial overrides', (t) => {
   const { config } = resolveForTest(t, {
-    idp: {
+    dex: {
       expiry: { refreshTokens: { reuseInterval: '2s' } },
       sessions: { absoluteLifetime: '1440h' },
     },
@@ -1293,7 +1286,7 @@ test('resolveConfig preserves Dex defaults with partial overrides', (t) => {
 
 test('resolveConfig applies Dex overrides', (t) => {
   const { config } = resolveForTest(t, {
-    idp: {
+    dex: {
       sessions: { absoluteLifetime: '8760h', validIfNotUsedFor: '8760h' },
       expiry: {
         idTokens: '10m',
@@ -1371,15 +1364,21 @@ test('resolveOptions applies public defaults', () => {
     cookie_refresh: '30s',
     cookie_path: '/',
   });
-  assert.deepEqual(options.dex, {});
-  assert.match(options.client.secret, /^[A-Za-z0-9_-]{43}$/);
-  assert.deepEqual(options.client, {
+  assert.deepEqual(options.dex, {
+    issuer: 'https://idp.localhost:9001',
+    staticClients: [options.client],
+  });
+  assert.equal(options.client.issuer, 'https://idp.localhost:9001');
+  assert.match(
+    options.secrets.VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET,
+    /^[A-Za-z0-9_-]{43}$/,
+  );
+  assert.deepEqual(options.scopes, ['openid', 'offline_access']);
+  assert.partialDeepStrictEqual(options.client, {
     id: 'https://localhost:9001',
-    secret: options.client.secret,
-    scopes: ['openid', 'offline_access'],
     public: false,
-    redirectUri: 'https://localhost:9001/session/callback',
-    postLogoutRedirectUri: 'https://localhost:9001/session/login?rd=/',
+    redirectUris: ['https://localhost:9001/session/callback'],
+    postLogoutRedirectUris: ['https://localhost:9001'],
   });
 });
 
@@ -1429,54 +1428,41 @@ test('resolveOptions applies cookie overrides', () => {
 
 test('resolveOptions applies OAuth2 client overrides', () => {
   const options = resolveOptions({
+    scopes: ['openid', 'email'],
     client: {
       id: 'local-app',
       secret: 'local-secret',
-      scopes: ['openid', 'email'],
       postLogoutRedirectUri: 'https://localhost:9001/signed-out',
     },
   });
 
-  assert.deepEqual(options.client, {
+  assert.deepEqual(options.scopes, ['openid', 'email']);
+  assert.partialDeepStrictEqual(options.client, {
     id: 'local-app',
     secret: 'local-secret',
-    scopes: ['openid', 'email'],
     public: false,
-    redirectUri: 'https://localhost:9001/session/callback',
-    postLogoutRedirectUri: 'https://localhost:9001/signed-out',
-  });
-});
-
-test('resolveOptions applies IdP overrides', () => {
-  const options = resolveOptions({
-    idp: {
-      issuer: 'http://idp.localhost:5557/idp',
-      algs: ['RS512'],
-    },
-  });
-
-  assert.deepEqual(options.oidc, {
-    issuer: 'http://idp.localhost:5557/idp',
-    algs: ['RS512'],
+    redirectUris: ['https://localhost:9001/session/callback'],
+    postLogoutRedirectUris: ['https://localhost:9001/signed-out'],
   });
 });
 
 test('resolveOptions supports OAuth2 public PKCE clients', () => {
   const options = resolveOptions({
-    client: {
-      id: 'local-app',
-      public: true,
-      scopes: ['openid', 'email', 'profile', 'offline_access'],
-    },
+    scopes: ['openid', 'email', 'profile', 'offline_access'],
+    client: { id: 'local-app', public: true },
   });
 
-  assert.deepEqual(options.client, {
+  assert.deepEqual(options.scopes, [
+    'openid',
+    'email',
+    'profile',
+    'offline_access',
+  ]);
+  assert.partialDeepStrictEqual(options.client, {
     id: 'local-app',
-    secret: options.client.secret,
-    scopes: ['openid', 'email', 'profile', 'offline_access'],
     public: true,
-    redirectUri: 'https://localhost:9001/session/callback',
-    postLogoutRedirectUri: 'https://localhost:9001/session/login?rd=/',
+    redirectUris: ['https://localhost:9001/session/callback'],
+    postLogoutRedirectUris: ['https://localhost:9001'],
   });
 });
 
@@ -1484,14 +1470,13 @@ test('resolveOptions resolves service client defaults and overrides', () => {
   const options = resolveOptions({
     host: 'app.local.test',
     port: 9443,
-    idp: { users: [] },
+    dex: {},
     services: {
       grafana: {
         host: 'g.localhost',
         client: {
           id: 'metrics',
           secret: 'metrics-secret',
-          scopes: ['openid', 'email'],
           redirectUri: 'https://g.localhost:9443/login/generic_oauth',
         },
       },
@@ -1501,40 +1486,91 @@ test('resolveOptions resolves service client defaults and overrides', () => {
   });
   assert.equal(options.client.id, 'https://app.local.test:9443');
   assert.deepEqual(options.services.grafana.client, {
+    issuer: 'https://idp.localhost:9443',
     id: 'metrics',
     secret: 'metrics-secret',
+    name: 'metrics',
     public: false,
-    scopes: ['openid', 'email'],
-    redirectUri: 'https://g.localhost:9443/login/generic_oauth',
-    postLogoutRedirectUri: 'https://g.localhost:9443/',
+    redirectUris: ['https://g.localhost:9443/login/generic_oauth'],
+    postLogoutRedirectUris: ['https://g.localhost:9443'],
   });
   assert.ok(options.services.native.client);
   assert.ok(options.services.public_app.client);
-  assert.match(options.services.native.client.secret, /^[A-Za-z0-9_-]{43}$/);
-  assert.match(
-    options.services.public_app.client.secret,
-    /^[A-Za-z0-9_-]{43}$/,
+  assert.equal(
+    options.secrets.VISAGE_IDP_LOCALHOST_PUBLIC_APP_CLIENT_SECRET,
+    undefined,
   );
-  assert.notEqual(
-    options.services.native.client.secret,
-    options.services.public_app.client.secret,
-  );
-  assert.deepEqual(options.services.native.client, {
-    id: 'https://app.local.test:9443',
-    secret: options.services.native.client.secret,
-    public: false,
-    scopes: ['openid', 'offline_access'],
-    redirectUri: 'https://app.local.test:9443/session/callback',
-    postLogoutRedirectUri: 'https://app.local.test:9443/',
-  });
+  assert.equal(options.services.native.client, options.client);
+  assert.deepEqual(options.services.native.secrets, [
+    'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
+  ]);
   assert.deepEqual(options.services.public_app.client, {
+    name: 'public_app',
+    issuer: 'https://idp.localhost:9443',
     id: 'https://public.local.test:9443',
-    secret: options.services.public_app.client.secret,
     public: true,
-    scopes: ['openid', 'offline_access'],
-    redirectUri: 'https://public.local.test:9443/session/callback',
-    postLogoutRedirectUri: 'https://public.local.test:9443/',
+    redirectUris: ['https://public.local.test:9443/session/callback'],
+    postLogoutRedirectUris: ['https://public.local.test:9443'],
   });
+});
+
+test('resolveOptions uses workload names for URL client IDs', () => {
+  const origin = 'https://localhost:9001';
+  const { client, services } = resolveOptions({
+    client: { id: origin },
+    services: { reports: { client: { id: origin + '/reports' } } },
+  });
+  assert.equal(client.name, 'app');
+  assert.equal(services.reports.client?.id, origin + '/reports');
+  assert.deepEqual(services.reports.secrets, [
+    'VISAGE_IDP_LOCALHOST_REPORTS_CLIENT_SECRET',
+  ]);
+});
+
+test('resolveOptions rejects distinct clients with the same secret name', () => {
+  for (const client of [
+    { id: 'Web' },
+    { id: 'web', issuer: 'https://login.example/two' },
+  ]) {
+    assert.throws(
+      () =>
+        resolveOptions({
+          client: { id: 'web', issuer: 'https://login.example/one' },
+          services: { reports: { client } },
+        }),
+      /OAuth client secret names must be unique/,
+    );
+  }
+});
+
+test('resolveOptions shares clients by effective issuer and ID', () => {
+  const { client, services } = resolveOptions({
+    client: { id: 'web' },
+    services: {
+      shared: { host: 'api.localhost', client: { id: 'web' } },
+      worker: { client: {} },
+      second: { client: {} },
+      app: { client: { id: 'constructor' } },
+      external: { client: { id: 'web', issuer: 'https://other.example' } },
+    },
+  });
+  assert.equal(services.shared.client, client);
+  assert.deepEqual(services.shared.secrets, [
+    'VISAGE_IDP_LOCALHOST_WEB_CLIENT_SECRET',
+  ]);
+  assert.deepEqual(services.app.secrets, [
+    'VISAGE_IDP_LOCALHOST_CONSTRUCTOR_CLIENT_SECRET',
+  ]);
+  assert.equal(services.app.client?.id, 'constructor');
+  assert.equal(services.worker.client?.id, 'https://localhost:9001');
+  assert.equal(services.second.client, services.worker.client);
+  assert.deepEqual(services.second.secrets, [
+    'VISAGE_IDP_LOCALHOST_WORKER_CLIENT_SECRET',
+  ]);
+  assert.equal(services.external.client?.issuer, 'https://other.example');
+  assert.deepEqual(services.external.secrets, [
+    'VISAGE_OTHER_EXAMPLE_WEB_CLIENT_SECRET',
+  ]);
 });
 
 test('resolveOptions preserves service overrides without assembling managed services', () => {
@@ -1696,8 +1732,8 @@ test('resolveConfig mounts the Visage CA for public-host services and preserves 
   assert.equal(config.services.ordinary.volumes, undefined);
 });
 
-test('resolveOptions resolves relative service paths from dir and preserves absolute paths', () => {
-  const options = resolveOptions({
+test('resolveConfig resolves relative service paths from dir and preserves absolute paths', (t) => {
+  const { config } = resolveForTest(t, {
     dir: './project',
     services: {
       relative: {
@@ -1711,13 +1747,12 @@ test('resolveOptions resolves relative service paths from dir and preserves abso
     },
   });
 
-  assert.equal(options.dir, resolve('project'));
-  assert.equal(options.services.relative.build, resolve('project/image'));
-  assert.deepEqual(options.services.relative.mounts, {
-    '/config': { bind: resolve('project/config.ini') },
-  });
-  assert.equal(options.services.absolute.build, '/srv/image');
-  assert.deepEqual(options.services.absolute.mounts, {
-    '/config': { bind: '/srv/config.ini' },
-  });
+  assert.equal(config.cache, resolve('project/.visage'));
+  assert.equal(config.services.relative.build, resolve('project/image'));
+  assert.equal(
+    config.services.relative.volumes?.[0].source,
+    resolve('project/config.ini'),
+  );
+  assert.equal(config.services.absolute.build, '/srv/image');
+  assert.equal(config.services.absolute.volumes?.[0].source, '/srv/config.ini');
 });

@@ -6,7 +6,6 @@ import js_access, { type Context } from '../src/index.ts';
 describe('js_access', () => {
   const Variables = (overrides: Partial<NginxVariables> = {}) =>
     ({
-      public_origin: 'https://example.org',
       oauth2_proxy_origin: 'https://example.org',
       session_cookie_name: 'sess',
       cookie_sess: 'current',
@@ -55,7 +54,6 @@ describe('js_access', () => {
 
   test('accepts a session without optional variables', async (t) => {
     const variables = {
-      public_origin: 'https://example.org',
       oauth2_proxy_origin: 'https://example.org',
       session_cookie_name: 'sess',
       cookie_sess: 'current',

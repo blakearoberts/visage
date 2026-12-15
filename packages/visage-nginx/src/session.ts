@@ -1,9 +1,7 @@
 import type { Context } from './types.ts';
 
 export async function session(ctx: Context, next: () => Promise<void>) {
-  const { public_origin, session_cookie_name, oauth2_proxy_origin } =
-    ctx.variables;
-  if (!public_origin) throw new Error('Missing public origin');
+  const { session_cookie_name, oauth2_proxy_origin } = ctx.variables;
   if (!session_cookie_name) throw new Error('Missing session cookie name');
   if (!oauth2_proxy_origin) throw new Error('Missing OAuth2 Proxy origin');
 
@@ -67,8 +65,6 @@ export async function session(ctx: Context, next: () => Promise<void>) {
 
   return ctx.return(
     302,
-    public_origin +
-      '/session/login?rd=' +
-      encodeURIComponent(public_origin + ctx.variables.request_uri),
+    '/session/login?rd=' + encodeURIComponent(ctx.variables.request_uri ?? '/'),
   );
 }

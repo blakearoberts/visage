@@ -9,7 +9,6 @@ describe('session', () => {
   const Variables = (overrides: Partial<NginxVariables> = {}) =>
     ({
       cookie_sess: 'current',
-      public_origin: 'https://example.org',
       session_cookie_name,
       oauth2_proxy_origin: 'https://example.org',
       ...overrides,
@@ -173,8 +172,7 @@ describe('session', () => {
       assert.equal(next.mock.callCount(), 0);
       assert.deepEqual(respond.mock.calls[0]?.arguments, [
         302,
-        'https://example.org/session/login?rd=' +
-          encodeURIComponent('https://example.org' + request_uri),
+        '/session/login?rd=' + encodeURIComponent(request_uri),
       ]);
     });
   }

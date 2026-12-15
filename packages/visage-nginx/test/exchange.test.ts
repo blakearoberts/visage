@@ -8,12 +8,12 @@ import type { Context } from '../src/types.ts';
 describe('exchange', () => {
   const Variables = (overrides: Partial<NginxVariables> = {}) =>
     ({
-      public_origin: 'https://edge.example.org',
+      session_client_id: 'https://edge.example.org',
+      session_client_secret_file:
+        '/run/secrets/VISAGE_ISSUER_EXAMPLE_ORG_APP_CLIENT_SECRET',
       upstream_origin: 'https://resource.example.org',
       exchange_endpoint: 'https://issuer.example.org/token',
       exchange_connector: 'session-issuer',
-      client_secret_file:
-        '/run/secrets/VISAGE_ISSUER_EXAMPLE_ORG_APP_CLIENT_SECRET',
       visage_exchange: 'id',
       visage_forward: 'access',
       ...overrides,
@@ -105,7 +105,7 @@ describe('exchange', () => {
 
   test('reads the client secret file once across exchanges', async (t) => {
     const path = '/run/secrets/VISAGE_CACHE_TEST_APP_CLIENT_SECRET';
-    const variables = Variables({ client_secret_file: path });
+    const variables = Variables({ session_client_secret_file: path });
     const read = t.mock.method(fs, 'readFileSync');
     t.mock.method(ngx, 'fetch', async () => ({
       status: 200,

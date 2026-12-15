@@ -14,7 +14,7 @@ function clientSecretFromFile(path: string) {
 export async function exchange(ctx: Context, next: () => Promise<void>) {
   const { credential = {}, variables } = ctx;
   const audience = variables.upstream_origin;
-  const clientId = variables.public_origin;
+  const clientId = variables.session_client_id;
   const subject =
     variables.visage_exchange === 'id'
       ? credential.id_token
@@ -26,12 +26,12 @@ export async function exchange(ctx: Context, next: () => Promise<void>) {
     !clientId ||
     !subject ||
     !variables.exchange_endpoint ||
-    !variables.client_secret_file
+    !variables.session_client_secret_file
   ) {
     throw new Error('Missing token exchange configuration');
   }
 
-  const secret = clientSecretFromFile(variables.client_secret_file);
+  const secret = clientSecretFromFile(variables.session_client_secret_file);
   const credentials = `${encodeURIComponent(clientId)}:${encodeURIComponent(secret)}`;
   const response = await ngx.fetch(variables.exchange_endpoint, {
     method: 'POST',

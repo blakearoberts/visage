@@ -16,6 +16,9 @@ http {
         listen 80;
         include /etc/nginx/visage/session.conf;
 
+        set $session_client_id http://localhost;
+        set $session_client_secret_file /run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET;
+
         location / {
             js_access        visage.session;
 
@@ -33,7 +36,6 @@ http {
         location /api/ {
             js_access visage.exchange;
 
-            set $client_secret_file /run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET;
             set $exchange_connector dex-issuer;
             set $exchange_endpoint  http://idp.localhost/token;
             set $visage_exchange    id;
@@ -78,8 +80,8 @@ server {
     listen 80;
     include /etc/nginx/visage/session.conf;
 
-    set $public_origin      http://localhost;
-    set $client_secret_file /run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET;
+    set $session_client_id http://localhost;
+    set $session_client_secret_file /run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET;
     set $exchange_endpoint  http://idp.localhost/token;
     set $exchange_connector dex-issuer;
 

@@ -130,7 +130,6 @@ http {
         set $post_logout_redirect_uri <%~ it.postLogoutRedirectUri %>;
         <%_ } %>
         <%_ } %>
-        set $public_origin <%~ it.origin %>;
         set $session_cookie_name <%~ it.cookieName %>;
         set $oauth2_proxy_origin <%~ it.proxyOrigin %>;
 

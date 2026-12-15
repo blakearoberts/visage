@@ -11,9 +11,7 @@ describe('exchange', () => {
       session_client_id: 'https://edge.example.org',
       session_client_secret_file:
         '/run/secrets/VISAGE_ISSUER_EXAMPLE_ORG_APP_CLIENT_SECRET',
-      upstream_origin: 'https://resource.example.org',
       exchange_endpoint: 'https://issuer.example.org/token',
-      exchange_connector: 'session-issuer',
       visage_exchange: 'id',
       visage_forward: 'access',
       ...overrides,
@@ -42,14 +40,11 @@ describe('exchange', () => {
   });
 
   test('exchanges id token for access token', async (t) => {
-    const request = TestRequestContext({
-      variables: Variables({ visage_exchange: 'id', visage_forward: 'access' }),
-    });
+    const request = TestRequestContext();
     const fetch = async (_url: string, options: { body: string }) => {
       const body = Object.fromEntries(new URLSearchParams(options.body));
-      assert.partialDeepStrictEqual(body, {
+      assert.deepEqual(body, {
         grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
-        scope: 'audience:server:client_id:https://resource.example.org',
         subject_token: 'session-id',
         subject_token_type: 'urn:ietf:params:oauth:token-type:id_token',
         requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
@@ -78,9 +73,8 @@ describe('exchange', () => {
     });
     const fetch = async (_url: string, options: { body: string }) => {
       const body = Object.fromEntries(new URLSearchParams(options.body));
-      assert.partialDeepStrictEqual(body, {
+      assert.deepEqual(body, {
         grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
-        scope: 'audience:server:client_id:https://resource.example.org',
         subject_token: 'session-access',
         subject_token_type: 'urn:ietf:params:oauth:token-type:access_token',
         requested_token_type: 'urn:ietf:params:oauth:token-type:id_token',
@@ -101,6 +95,27 @@ describe('exchange', () => {
 
     assert.equal(next.mock.callCount(), 1);
     assert.equal(request.credential?.id_token, 'issued-id');
+  });
+
+  test('sends configured scopes and form-encoded exchange parameters', async (t) => {
+    const variables = Variables({
+      exchange_scope: 'read write',
+      exchange_params: 'audience=reports&tenant=a%26b&subject_token=ignored',
+    });
+    const fetch = async (_url: string, options: { body: string }) => {
+      const body = new URLSearchParams(options.body);
+      assert.equal(body.get('scope'), 'read write');
+      assert.equal(body.get('audience'), 'reports');
+      assert.equal(body.get('tenant'), 'a&b');
+      assert.deepEqual(body.getAll('subject_token'), ['session-id']);
+      return { status: 200, json: async () => ({ access_token: 'issued' }) };
+    };
+    const request = TestRequestContext({ variables });
+    t.mock.method(ngx, 'fetch', fetch);
+
+    await exchange(request, async () => {});
+
+    assert.equal(request.credential?.access_token, 'issued');
   });
 
   test('reads the client secret file once across exchanges', async (t) => {

@@ -36,15 +36,14 @@ http {
         location /api/ {
             js_access visage.exchange;
 
-            set $exchange_connector dex-issuer;
             set $exchange_endpoint  http://idp.localhost/token;
             set $visage_exchange    id;
             set $visage_forward     access;
 
             proxy_set_header     Cookie "";
             proxy_set_header     Authorization $visage_authorization;
-            set $upstream_origin http://resources;
-            proxy_pass           $upstream_origin;
+            set $exchange_params "audience=http://resources";
+            proxy_pass           http://resources;
         }
     }
 }
@@ -83,7 +82,7 @@ server {
     set $session_client_id http://localhost;
     set $session_client_secret_file /run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET;
     set $exchange_endpoint  http://idp.localhost/token;
-    set $exchange_connector dex-issuer;
+    set $exchange_params    "connector_id=dex-issuer";
 
     location /api/ {
         js_access visage.exchange;
@@ -94,8 +93,8 @@ server {
         proxy_set_header Cookie "";
         proxy_set_header Authorization $visage_authorization;
 
-        set $upstream_origin http://resources;
-        proxy_pass           $upstream_origin;
+        set $exchange_scope  audience:server:client_id:http://resources;
+        proxy_pass           http://resources;
     }
 }
 ```

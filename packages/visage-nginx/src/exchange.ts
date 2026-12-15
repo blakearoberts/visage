@@ -13,7 +13,6 @@ function clientSecretFromFile(path: string) {
 
 export async function exchange(ctx: Context, next: () => Promise<void>) {
   const { credential = {}, variables } = ctx;
-  const audience = variables.upstream_origin;
   const clientId = variables.session_client_id;
   const subject =
     variables.visage_exchange === 'id'
@@ -22,7 +21,6 @@ export async function exchange(ctx: Context, next: () => Promise<void>) {
         ? credential.access_token
         : undefined;
   if (
-    !audience ||
     !clientId ||
     !subject ||
     !variables.exchange_endpoint ||
@@ -40,12 +38,10 @@ export async function exchange(ctx: Context, next: () => Promise<void>) {
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: querystring.stringify({
-      ...(variables.exchange_connector === undefined
-        ? {}
-        : { connector_id: variables.exchange_connector }),
+      ...querystring.parse(variables.exchange_params ?? ''),
       grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
       requested_token_type: `urn:ietf:params:oauth:token-type:${variables.visage_forward}_token`,
-      scope: `audience:server:client_id:${audience}`,
+      ...(variables.exchange_scope && { scope: variables.exchange_scope }),
       subject_token: subject,
       subject_token_type: `urn:ietf:params:oauth:token-type:${variables.visage_exchange}_token`,
     }),

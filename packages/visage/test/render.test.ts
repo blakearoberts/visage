@@ -914,6 +914,27 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
   assert.doesNotMatch(publicLocation, /proxy_buffer_size/);
 });
 
+test('writeNginxAssets lets callers replace or remove the collector rewrite', (t) => {
+  const custom = '^/otel/(.*)$ /custom/$1 break';
+  for (const [rewrite, expected] of [
+    [custom, [`rewrite ${custom};`]],
+    [[], []],
+  ] as const) {
+    const config = resolvedConfig(t, {
+      telemetry: true,
+      services: {
+        otelcol: { upstream: { prefix: '/otel', directives: { rewrite } } },
+      },
+    });
+    writeNginxAssets(config);
+    const nginx = readGeneratedNginx(config, 'nginx.conf');
+    for (const path of ['= /otel', '/otel/']) {
+      const location = locationBlock(nginx, path);
+      assert.deepEqual(location.match(/\brewrite [^;]+;/g) ?? [], expected);
+    }
+  }
+});
+
 test('writeNginxAssets omits OpenTelemetry config when telemetry is disabled', (t) => {
   const config = resolvedConfig(t);
 
@@ -1400,7 +1421,18 @@ test('writeNginxAssets separates service public hosts from backend TLS names', (
   assert.doesNotMatch(api, /js_access visage\.session;/);
 });
 
-test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret', (t) => {
+test('writeOauth2ProxyConfig binds to the configured upstream host and port', (t) => {
+  const config = resolvedConfig(t, {
+    services: { oauth2_proxy: { upstream: { host: '127.0.0.3', port: 4182 } } },
+  });
+  writeOauth2ProxyConfig(config);
+  const proxy = parseKeyValueConfig(
+    readGenerated(config, config.files.oauth2Proxy),
+  );
+  assert.equal(proxy.http_address, '127.0.0.3:4182');
+});
+
+test('writeOauth2ProxyConfig renders the default reverse proxy settings', (t) => {
   const config = resolvedConfig(t);
 
   writeOauth2ProxyConfig(config);
@@ -1410,9 +1442,24 @@ test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret',
   );
   assert.equal(oauth2Proxy.http_address, '127.0.0.1:4180');
   assert.equal(oauth2Proxy.proxy_prefix, undefined);
-  assert.equal(oauth2Proxy.code_challenge_method, 'S256');
   assert.equal(oauth2Proxy.metrics_address, '0.0.0.0:4181');
   assert.equal(oauth2Proxy.logging_local_time, false);
+  assert.deepEqual(oauth2Proxy.trusted_proxy_ips, ['127.0.0.1']);
+  assert.equal(oauth2Proxy.set_xauthrequest, true);
+  assert.equal(oauth2Proxy.set_authorization_header, true);
+  assert.equal(oauth2Proxy.pass_access_token, true);
+  assert.equal(oauth2Proxy.upstreams, undefined);
+});
+
+test('writeOauth2ProxyConfig configures the confidential client for managed Dex', (t) => {
+  const config = resolvedConfig(t);
+
+  writeOauth2ProxyConfig(config);
+
+  const oauth2Proxy = parseKeyValueConfig(
+    readGenerated(config, './oauth2-proxy.toml'),
+  );
+  assert.equal(oauth2Proxy.code_challenge_method, 'S256');
   assert.equal(oauth2Proxy.oidc_issuer_url, 'https://idp.localhost:9443');
   assert.equal(oauth2Proxy.skip_oidc_discovery, true);
   assert.equal(oauth2Proxy.login_url, 'https://idp.localhost:9443/auth');
@@ -1428,6 +1475,24 @@ test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret',
     oauth2Proxy.client_secret_file,
     '/run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
   );
+  assert.equal(oauth2Proxy.oidc_email_claim, 'sub');
+  assert.deepEqual(oauth2Proxy.email_domains, ['*']);
+  assert.equal(oauth2Proxy.scope, 'openid offline_access');
+  assert.deepEqual(oauth2Proxy.whitelist_domains, [
+    'app.local.test',
+    'app.local.test:9443',
+    'idp.localhost:9443',
+  ]);
+});
+
+test('writeOauth2ProxyConfig uses the default cookie policy and Compose secret', (t) => {
+  const config = resolvedConfig(t);
+
+  writeOauth2ProxyConfig(config);
+
+  const oauth2Proxy = parseKeyValueConfig(
+    readGenerated(config, './oauth2-proxy.toml'),
+  );
   assert.equal(oauth2Proxy.cookie_secret, undefined);
   assert.equal(
     oauth2Proxy.cookie_secret_file,
@@ -1442,21 +1507,6 @@ test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret',
   assert.equal(oauth2Proxy.cookie_csrf_per_request, true);
   assert.equal(oauth2Proxy.cookie_csrf_per_request_limit, '16');
   assert.equal(oauth2Proxy.cookie_path, '/');
-  assert.equal(oauth2Proxy.oidc_email_claim, 'sub');
-  assert.deepEqual(oauth2Proxy.email_domains, ['*']);
-  assert.equal(oauth2Proxy.scope, 'openid offline_access');
-  assert.deepEqual(oauth2Proxy.trusted_proxy_ips, ['127.0.0.1']);
-  assert.equal(oauth2Proxy.set_xauthrequest, true);
-  assert.equal(oauth2Proxy.set_authorization_header, true);
-  assert.equal(oauth2Proxy.pass_access_token, true);
-  assert.equal(oauth2Proxy.upstreams, undefined);
-  assert.deepEqual(oauth2Proxy.whitelist_domains, [
-    'app.local.test',
-    'app.local.test:9443',
-    'idp.localhost:9443',
-  ]);
-
-  writeOauth2ProxyConfig(config);
 });
 
 test('writeOauth2ProxyConfig exposes telemetry metrics to the collector', (t) => {

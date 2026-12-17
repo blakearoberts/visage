@@ -426,7 +426,47 @@ test('resolveConfig rejects collisions with built-in services and remotes', (t) 
   );
 });
 
-test('resolveConfig preserves built-in routes when service ports are overridden', (t) => {
+test('resolveConfig preserves collector routes with partial upstream overrides', (t) => {
+  for (const upstream of [
+    true,
+    {},
+    { directives: { expires: 'off' } },
+  ] as const) {
+    const { config } = resolveForTest(t, {
+      telemetry: true,
+      services: { otelcol: { upstream } },
+    });
+    const collector = config.services.otelcol.upstream;
+    assert.ok(collector);
+    assert.equal(collector.port, 4318);
+    assert.deepEqual(collector.locations['/t/'].directives.rewrite, [
+      '^/t(?:/(.*))?$ /$1 break',
+    ]);
+  }
+});
+
+test('resolveConfig strips the configured collector prefix', (t) => {
+  const { config } = resolveForTest(t, {
+    telemetry: true,
+    services: { otelcol: { upstream: { prefix: '/otlp.v1/' } } },
+  });
+  const collector = config.services.otelcol.upstream;
+  assert.ok(collector);
+  assert.deepEqual(collector.locations['/otlp.v1/'].directives.rewrite, [
+    '^/otlp\\.v1(?:/(.*))?$ /$1 break',
+  ]);
+});
+
+test('resolveConfig uses the Dex listener for token and JWKS requests', (t) => {
+  const { config } = resolveForTest(t, {
+    services: { dex: { upstream: { host: '127.0.0.2', port: 5558 } } },
+  });
+  assert.equal(config.dex?.web.http, '127.0.0.2:5558');
+  assert.equal(config.app.client.token, 'http://127.0.0.2:5558/token');
+  assert.equal(config.app.client.jwks, 'http://127.0.0.2:5558/keys');
+});
+
+test('resolveConfig preserves built-in routes when only the port changes', (t) => {
   const { config } = resolveForTest(t, {
     services: {
       dex: { upstream: { port: 5558 } },
@@ -437,18 +477,11 @@ test('resolveConfig preserves built-in routes when service ports are overridden'
   assert.ok(dex);
   assert.equal(dex.host, '127.0.0.1');
   assert.equal(dex.port, 5558);
-  assert.equal(dex.scheme, 'http');
-  assert.equal(dex.locations['/'].auth.enabled, false);
-  assert.equal(dex.locations['/'].csrf, false);
-  assert.equal(
-    dex.locations['/'].headers.Cookie,
-    'dex_session=$cookie_dex_session',
-  );
-  assert.deepEqual(dex.locations['/'].directives.limit_req, [
-    'zone=dex_password burst=5 nodelay',
+  assert.deepEqual(Object.keys(dex.locations), [
+    '/',
+    '= /token',
+    '= /userinfo',
   ]);
-  assert.ok(dex.http);
-  assert.match(dex.http, /limit_req_zone/);
   const proxy = config.services.oauth2_proxy.upstream;
   assert.ok(proxy);
   assert.equal(proxy.host, '127.0.0.1');

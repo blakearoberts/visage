@@ -251,7 +251,6 @@ const BaseServiceOTelCollector = {
   upstream: {
     port: 4318,
     prefix: '/t',
-    directives: { rewrite: '^/t(?:/(.*))?$ /$1 break' },
   },
 } as const satisfies VisageService;
 
@@ -464,7 +463,7 @@ export function resolveConfig(
       throw new Error('Remote and service names must be distinct');
     }
   }
-  const dex = resolveDexConfig(options);
+  const dex = resolveDexConfig(options, services.dex?.upstream);
   const app = {
     host: options.host,
     port: options.port,
@@ -534,14 +533,16 @@ export function resolveConfig(
 
 function resolveDexConfig(
   options: ResolvedVisageOptions,
+  upstream?: ResolvedUpstream,
 ): ResolvedDexConfig | undefined {
   const { dex } = options;
   if (dex === undefined) return undefined;
+  const { host, port } = upstream ?? BaseServiceDex.upstream;
   return {
     issuer: dex.issuer,
     storage: { type: 'memory' },
     web: {
-      http: `${BaseServiceDex.upstream.host}:${BaseServiceDex.upstream.port}`,
+      http: `${host}:${port}`,
     },
     oauth2: { skipApprovalScreen: true },
     staticClients: dex.staticClients.map((client) => ({
@@ -672,22 +673,7 @@ function resolveServicesConfig(
           : {}),
       },
     },
-    ...(telemetry
-      ? {
-          otelcol: {
-            ...BaseServiceOTelCollector,
-            ports:
-              telemetry.fluentd === undefined
-                ? []
-                : [`${telemetry.fluentd}:24224`],
-            ...(options.services.otelcol ?? {}),
-            environment: {
-              ...BaseServiceOTelCollector.environment,
-              ...(options.services.otelcol?.environment ?? {}),
-            },
-          },
-        }
-      : {}),
+    ...(telemetry ? { otelcol: resolveOTelCollectorService(options) } : {}),
     vite_loopback: {
       image: DockerImages.socat.image,
       command:
@@ -784,6 +770,34 @@ function resolveServicesConfig(
       },
     ),
   );
+}
+
+function resolveOTelCollectorService(options: ResolvedVisageOptions) {
+  const otelcol = options.services.otelcol ?? {};
+  const upstream = typeof otelcol.upstream === 'object' ? otelcol.upstream : {};
+  const prefix = (
+    upstream.prefix ?? BaseServiceOTelCollector.upstream.prefix
+  ).replace(/\/+$/, '');
+  const pattern = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const fluentd = options.telemetry ? options.telemetry.fluentd : undefined;
+  return {
+    ...BaseServiceOTelCollector,
+    ports: fluentd === undefined ? [] : [`${fluentd}:24224`],
+    ...otelcol,
+    upstream: otelcol.upstream !== false && {
+      ...BaseServiceOTelCollector.upstream,
+      ...upstream,
+      prefix,
+      directives: {
+        ...(prefix && { rewrite: `^${pattern}(?:/(.*))?$ /$1 break` }),
+        ...upstream.directives,
+      },
+    },
+    environment: {
+      ...BaseServiceOTelCollector.environment,
+      ...otelcol.environment,
+    },
+  } satisfies ResolvedVisageOptions['services'][string];
 }
 
 function resolveUpstreamConfig(

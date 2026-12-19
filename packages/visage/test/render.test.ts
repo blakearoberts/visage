@@ -652,14 +652,23 @@ test('writeDexConfig renders default OIDC, client, and session settings', (t) =>
   assert.equal(dex.enablePasswordDB, true);
 });
 
-test('writeDexConfig registers a remote exchange audience without callbacks or a secret', (t) => {
+test('writeDexConfig registers exchange audiences without callbacks or secrets', (t) => {
   const config = resolvedConfig(t, {
     dex: { users: [] },
+    services: {
+      reports: { upstream: { port: 8080, auth: { exchange: true } } },
+    },
     remotes: { api: { auth: { exchange: true } } },
   });
   writeDexConfig(config);
   const dex = parse(readGenerated(config, config.files.dex));
   assert.deepEqual(dex.staticClients.slice(1), [
+    {
+      id: 'http://reports:8080',
+      name: 'reports',
+      public: true,
+      trustedPeers: [config.app.client.id],
+    },
     {
       id: 'https://api',
       name: 'api',
@@ -1350,6 +1359,35 @@ test('writeNginxAssets requests the remote origin as the exchange audience', (t)
       'set $exchange_scope "audience:server:client_id:https://api.example.org:8443";',
     ),
   );
+});
+
+test('writeNginxAssets sends an audience parameter to external issuers without Dex settings', (t) => {
+  const config = resolvedConfig(t, {
+    client: {
+      issuer: 'https://idp.example.org',
+      token: 'https://idp.example.org/token',
+    },
+    services: {
+      reports: {
+        client: { id: 'reports&charts' },
+        upstream: { auth: { exchange: true } },
+      },
+    },
+    remotes: { api: { auth: { exchange: true } } },
+  });
+  writeNginxAssets(config);
+  const nginx = readGeneratedNginx(config, 'nginx.conf');
+  assert.ok(
+    locationBlock(nginx, '/reports/').includes(
+      'set $exchange_params "audience=reports%26charts";',
+    ),
+  );
+  assert.ok(
+    locationBlock(nginx, '/api/').includes(
+      'set $exchange_params "audience=https%3A%2F%2Fapi";',
+    ),
+  );
+  assert.doesNotMatch(nginx, /\$exchange_scope|connector_id/);
 });
 
 test('writeNginxAssets exchanges session tokens for the registered service audience', (t) => {

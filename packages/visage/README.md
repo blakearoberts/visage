@@ -197,6 +197,30 @@ Authenticated locations also get CSRF checks by default. Set `csrf: false` when
 the upstream intentionally handles cross-site browser requests itself. See
 [CSRF Policy](../../docs/csrf-policy.md).
 
+#### Token exchange
+
+Set `auth.exchange` on a service or location to exchange the session ID token
+for an access token with an audience scoped to the upstream.
+
+```ts
+visage({
+  services: {
+    reports: {
+      image: 'example/reports',
+      upstream: { auth: { exchange: true } },
+    },
+  },
+});
+```
+
+When using Dex as the issuer, Visage registers a public client for the service
+and configures it to trust the app. By default, the client ID is set to the
+origin of the service, preferring its public origin when configured.
+
+By default, the session OIDC ID token is exchanged for an access token. Set
+`exchange: 'access'` to use the session access token during exchange. Set
+`forward: 'id'` to request an OIDC ID token during exchange.
+
 ### External IdPs
 
 Set the app client’s issuer to use an external OIDC provider:

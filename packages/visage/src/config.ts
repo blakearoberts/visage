@@ -340,6 +340,23 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
         },
         'id',
       );
+      if (
+        !service.client &&
+        Object.values(resolved.locations).some(
+          ({ auth }) => auth.enabled && auth.exchange && auth.forward,
+        )
+      ) {
+        const { scheme, host, port } = resolved;
+        service.client = {
+          id:
+            service.host === undefined
+              ? new URL(`${scheme}://${host}:${port}`).origin
+              : undefined,
+          public: true,
+          redirectUri: undefined,
+          postLogoutRedirectUri: undefined,
+        };
+      }
       return [name, { ...service, upstream: resolved }] as const;
     }),
   );

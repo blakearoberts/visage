@@ -170,11 +170,11 @@ http {
             <%_ if (it.exchangeEndpoint) { %>
             set $exchange_endpoint <%~ it.quote(it.exchangeEndpoint) %>;
             <%_ } %>
-            <%_ if (location.audience) { %>
-            set $exchange_scope <%~ it.quote('audience:server:client_id:' + location.audience) %>;
-            <%_ } %>
             <%_ if (it.dex) { %>
+            set $exchange_scope <%~ it.quote('audience:server:client_id:' + location.audience) %>;
             set $exchange_params "connector_id=<%~ location.auth.exchange %>-issuer";
+            <%_ } else { %>
+            set $exchange_params "audience=<%~ encodeURIComponent(location.audience) %>";
             <%_ } %>
             set $visage_exchange <%~ location.auth.exchange %>;
             <%_ } else { %>

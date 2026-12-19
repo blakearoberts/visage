@@ -1643,8 +1643,29 @@ test('resolveOptions rejects conflicting service client defaults in either order
   }
 });
 
-test('resolveOptions shares public exchange clients by remote origin', () => {
-  const { client, remotes } = resolveOptions({
+test('resolveOptions prefers the public service origin for exchange', () => {
+  const { services } = resolveOptions({
+    services: {
+      reports: {
+        host: 'reports.localhost',
+        upstream: { port: 8080, auth: { enabled: true, exchange: true } },
+      },
+    },
+  });
+  assert.equal(services.reports.client?.id, 'https://reports.localhost:9001');
+});
+
+test('resolveOptions shares public exchange clients by upstream origin', () => {
+  const { client, services, remotes } = resolveOptions({
+    services: {
+      metrics: {
+        upstream: {
+          scheme: 'https',
+          host: 'api.example.org',
+          locations: { '/metrics': { auth: { exchange: true } } },
+        },
+      },
+    },
     remotes: {
       api: { host: 'api.example.org', auth: { exchange: true } },
       reports: {
@@ -1658,12 +1679,17 @@ test('resolveOptions shares public exchange clients by remote origin', () => {
   assert.equal(remotes.api.client?.id, 'https://api.example.org');
   assert.equal(remotes.api.client.issuer, client.issuer);
   assert.equal(remotes.api.client.public, true);
+  assert.equal(services.metrics.client, remotes.api.client);
+  assert.equal(services.metrics.secrets, undefined);
   assert.equal(remotes.reports.client, remotes.api.client);
   assert.equal(remotes.local.client?.id, 'http://local:8080');
 });
 
-test('resolveOptions skips remote clients when no location exchanges tokens', () => {
-  const { remotes } = resolveOptions({
+test('resolveOptions skips upstream clients when no location exchanges tokens', () => {
+  const { services, remotes } = resolveOptions({
+    services: {
+      reports: { upstream: { auth: { exchange: true, forward: false } } },
+    },
     remotes: {
       api: {
         auth: { exchange: true },
@@ -1676,6 +1702,7 @@ test('resolveOptions skips remote clients when no location exchanges tokens', ()
     },
   });
   assert.equal(remotes.api.client, undefined);
+  assert.equal(services.reports.client, undefined);
 });
 
 test('resolveOptions uses workload names for URL client IDs', () => {

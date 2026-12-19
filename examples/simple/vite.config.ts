@@ -15,13 +15,12 @@ export default defineConfig({
       },
 
       remotes: {
-        userinfo: {
+        session: {
           host: 'idp.localhost',
           port: 9001,
-          prefix: '',
           directives: { rewrite: '^ /userinfo break' },
           locations: {
-            '= /session/userinfo': { auth: { forward: 'access' } },
+            '= /userinfo': { auth: { forward: 'access' } },
           },
         },
       },

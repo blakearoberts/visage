@@ -964,7 +964,10 @@ function resolveUpstream(
           headers: { ...upstream.headers, ...policy.headers },
           directives: { ...upstream.directives, ...policy.directives },
         });
-        const route = [prefix + location, resolved] as const;
+        const path = location.startsWith('=')
+          ? `= ${prefix}${location.slice(1).trimStart()}`
+          : prefix + location;
+        const route = [path, resolved] as const;
         return prefix && location === '/'
           ? [route, [`= ${prefix}`, resolved] as const]
           : [route];

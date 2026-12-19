@@ -7,18 +7,10 @@ export default defineConfig({
   plugins: [
     react(),
     visage({
-      services: { whoami: { image: 'traefik/whoami' } },
-
-      remotes: {
-        userinfo: {
-          host: 'idp.localhost',
-          port: 9001,
-          prefix: '',
-          directives: { rewrite: '^ /userinfo break' },
-          locations: {
-            '= /session/userinfo': { auth: { forward: 'access' } },
-            '= /exchange/userinfo': { auth: { exchange: true } },
-          },
+      services: {
+        whoami: {
+          image: 'traefik/whoami',
+          upstream: { auth: { exchange: true } },
         },
       },
 

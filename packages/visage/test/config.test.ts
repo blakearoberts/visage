@@ -1811,6 +1811,15 @@ test('resolveOptions treats a true service upstream like an empty override', () 
   }
 });
 
+test('resolveOptions applies the upstream prefix after the exact location modifier', () => {
+  const { remotes } = resolveOptions({
+    remotes: { session: { locations: { '= /userinfo': true } } },
+  });
+  assert.deepEqual(Object.keys(remotes.session.locations), [
+    '= /session/userinfo',
+  ]);
+});
+
 test('resolveConfig applies upstream prefixes to listed locations and defaults to a root mount', (t) => {
   const { config } = resolveForTest(t, {
     services: { backend: { upstream: { prefix: '/backend/' } } },

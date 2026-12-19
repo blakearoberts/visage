@@ -2,7 +2,7 @@ import { Fragment } from 'react';
 import useSWR, { mutate } from 'swr';
 
 function useWhoami() {
-  const { data: whoami } = useSWR<string>('/whoami/');
+  const { data: whoami } = useSWR<string>('/whoami');
   return (
     whoami
       ?.split('\n')
@@ -45,7 +45,6 @@ const IdentityPre: React.FC<{
 export function App() {
   const rows = useWhoami();
   const { data: session } = useSWR('/session/userinfo');
-  const { data: exchange } = useSWR('/exchange/userinfo');
 
   function signOut() {
     window.location.assign('/session/logout');
@@ -60,10 +59,10 @@ export function App() {
         <button onClick={signOut}>Sign out</button>
       </div>
 
-      <h2>/whoami/</h2>
+      <h2>/whoami</h2>
       <button
-        aria-label='Revalidate /whoami/'
-        onClick={() => void mutate('/whoami/')}
+        aria-label='Revalidate /whoami'
+        onClick={() => void mutate('/whoami')}
       >
         Revalidate
       </button>
@@ -77,15 +76,6 @@ export function App() {
         Revalidate
       </button>
       <pre>{JSON.stringify(session, null, 2)}</pre>
-
-      <h2>/exchange/userinfo</h2>
-      <button
-        aria-label='Revalidate /exchange/userinfo'
-        onClick={() => void mutate('/exchange/userinfo')}
-      >
-        Revalidate
-      </button>
-      <pre>{JSON.stringify(exchange, null, 2)}</pre>
     </main>
   );
 }

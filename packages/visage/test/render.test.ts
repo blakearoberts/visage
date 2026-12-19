@@ -1412,6 +1412,28 @@ test('writeNginxAssets exchanges session tokens for the registered service audie
   assert.ok(off.includes('proxy_set_header Authorization "";'));
 });
 
+test('writeNginxAssets omits proxy_pass for a location with js_content', (t) => {
+  const config = resolvedConfig(t, {
+    remotes: {
+      api: {
+        locations: {
+          '/local': { directives: { js_content: 'handler' } },
+          '/remote': true,
+        },
+      },
+    },
+  });
+  writeNginxAssets(config);
+  const nginx = readGeneratedNginx(config, 'nginx.conf');
+  const local = locationBlock(nginx, '/api/local');
+  assert.match(local, /js_content handler;/);
+  assert.doesNotMatch(local, /proxy_pass/);
+  assert.match(
+    locationBlock(nginx, '/api/remote'),
+    /proxy_pass https:\/\/api;/,
+  );
+});
+
 test('writeNginxAssets resolves automatic token forwarding by upstream kind', (t) => {
   const config = resolvedConfig(t, {
     services: {

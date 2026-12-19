@@ -192,11 +192,13 @@ http {
             <%~ directive %><%~ value === '' ? '' : ' ' + value %>;
                 <%_ } %>
             <%_ } %>
+            <%_ if (!location.directives.js_content?.length) { %>
             <%_ if (location.ssl) { %>
             proxy_ssl_server_name on;
             proxy_ssl_name        <%~ location.ssl.name %>;
             <%_ } %>
             proxy_pass <%~ location.proxyPass %>;
+            <%_ } %>
         }
         <%_ } %>
     }

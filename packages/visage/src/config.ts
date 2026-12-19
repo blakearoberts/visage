@@ -332,12 +332,11 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
         name,
         {
           ...upstream,
+          ...(service.host !== undefined && { prefix: upstream.prefix ?? '' }),
           auth: {
             ...upstream.auth,
             enabled: upstream.auth?.enabled ?? service.host === undefined,
           },
-          prefix:
-            upstream.prefix ?? (service.host === undefined ? undefined : ''),
         },
         'id',
       );

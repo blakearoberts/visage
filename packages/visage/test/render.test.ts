@@ -1008,6 +1008,14 @@ test('writeNginxAssets omits OpenTelemetry config when telemetry is disabled', (
   assert.doesNotMatch(nginx, /otel_trace/);
 });
 
+test('writeNginxAssets uses canonical HTTPS origins for CSRF checks and redirects', (t) => {
+  const config = resolvedConfig(t, { port: 443 });
+  writeNginxAssets(config);
+  const nginx = readGeneratedNginx(config, 'nginx.conf');
+  assert.ok(nginx.includes('"https://app.local.test" match;'));
+  assert.ok(nginx.includes('return 301 https://app.local.test$request_uri;'));
+});
+
 test('writeNginxAssets rejects host mismatches before proxying or HTTPS redirects', (t) => {
   const config = resolvedConfig(t, {
     services: { api: { host: 'api.local.test' } },

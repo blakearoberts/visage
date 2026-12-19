@@ -107,7 +107,7 @@ http {
     <%_ for (const server of it.servers) { %>
     server {
         listen <%~ server.port %> ssl;
-        server_name <%~ server.host %>;
+        server_name <%~ server.hostname %>;
 
         if ($host != $server_name) {
             return 404;
@@ -117,7 +117,7 @@ http {
             if ($host != $server_name) {
                 return 404;
             }
-            return 301 https://<%~ server.host %>:<%~ server.port %>$request_uri;
+            return 301 <%~ server.origin %>$request_uri;
         }
 
         ssl_certificate     certs/tls.crt;
@@ -131,7 +131,7 @@ http {
 
         access_log /var/log/nginx/access.log access_log_format;
 
-        <%_ if (server.host === it.host) { %>
+        <%_ if (server.hostname === it.hostname) { %>
         include /etc/nginx/visage/session.conf;
         <%_ if (it.endSessionEndpoint) { %>
         set $end_session_endpoint <%~ it.endSessionEndpoint %>;
@@ -227,7 +227,8 @@ function indent(text: string, amount = 4): string {
 }
 
 function renderNginxConfig(config: VisageConfig): string {
-  const origin = `https://${config.app.host}:${config.app.port}`;
+  const origin = new URL(`https://${config.app.host}:${config.app.port}`)
+    .origin;
   const referer = `~^${origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([/?#]|$)`;
   const proxy = config.services.oauth2_proxy.upstream!;
   const upstreams = [
@@ -253,9 +254,10 @@ function renderNginxConfig(config: VisageConfig): string {
     origin,
     referer,
     telemetry: config.telemetry,
-    host: config.app.host,
+    hostname: config.app.host,
     cookieName: JSON.stringify(config.app.cookie.cookie_name),
-    proxyOrigin: `${proxy.scheme}://${proxy.host}:${proxy.port}`,
+    proxyOrigin: new URL(`${proxy.scheme}://${proxy.host}:${proxy.port}`)
+      .origin,
     endSessionEndpoint:
       config.app.client.end_session_endpoint &&
       JSON.stringify(config.app.client.end_session_endpoint),
@@ -273,8 +275,9 @@ function renderNginxConfig(config: VisageConfig): string {
           : isIP(upstream.host) === 0,
     })),
     servers: config.hosts.map((host) => ({
-      host,
+      hostname: host,
       port: config.app.port,
+      origin: new URL(`https://${host}:${config.app.port}`).origin,
       locations: upstreams
         .filter(([, , publicHost]) => publicHost === host)
         .flatMap(([name, upstream]) =>

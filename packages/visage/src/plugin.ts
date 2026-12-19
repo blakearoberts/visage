@@ -14,7 +14,8 @@ import { startVisageServer } from './server.ts';
 import type { VisageOptions } from './types.ts';
 
 export function visage(options: VisageOptions = {}): Plugin {
-  const { host = 'localhost', port: clientPort = 9001 } = options;
+  const host = options.host?.toLowerCase() ?? 'localhost';
+  const { port: clientPort = 9001 } = options;
   let stop: (() => Promise<void>) | undefined;
   const closeBundle = () => {
     const result = stop?.();
@@ -70,7 +71,9 @@ export function visage(options: VisageOptions = {}): Plugin {
           appPort: address.port,
         });
         vite.resolvedUrls = {
-          local: [`https://${config.app.host}:${config.app.port}/`],
+          local: [
+            new URL(`https://${config.app.host}:${config.app.port}`).href,
+          ],
           network: [],
         };
 

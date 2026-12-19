@@ -1570,6 +1570,37 @@ test('resolveOptions supports OAuth2 public PKCE clients', () => {
   });
 });
 
+test('resolveOptions canonicalizes generated public origins', () => {
+  const { client, services } = resolveOptions({
+    host: 'App.Example',
+    port: 443,
+    services: {
+      api: { host: 'API.Example', client: {} },
+      dex: { host: 'IdP.Example' },
+    },
+  });
+  assert.equal(client.id, 'https://app.example');
+  assert.equal(client.issuer, 'https://idp.example');
+  assert.deepEqual(client.redirectUris, [
+    'https://app.example/session/callback',
+  ]);
+  assert.equal(services.api.client?.id, 'https://api.example');
+  assert.deepEqual(services.api.client.postLogoutRedirectUris, [
+    'https://api.example',
+  ]);
+});
+
+test('resolveOptions preserves explicit URL client IDs verbatim', () => {
+  const id = 'https://App.Example:443';
+  const api = 'https://API.Example:443/reports';
+  const { client, services } = resolveOptions({
+    client: { id },
+    services: { api: { client: { id: api } } },
+  });
+  assert.equal(client.id, id);
+  assert.equal(services.api.client?.id, api);
+});
+
 test('resolveOptions resolves service client defaults and overrides', () => {
   const options = resolveOptions({
     host: 'app.local.test',
@@ -1870,6 +1901,19 @@ test('resolveConfig disables all locations without disabling the upstream', (t) 
     assert.deepEqual(upstream.locations, {});
     assert.equal(upstream.port, upstream.scheme === 'https' ? 443 : 80);
   }
+});
+
+test('resolveOptions defaults to authentication and CSRF when a service explicitly uses the app host', () => {
+  const host = 'app.local.test';
+  const { services } = resolveOptions({
+    host,
+    services: { api: { host, upstream: { prefix: '/api' } } },
+  });
+
+  assert.partialDeepStrictEqual(services.api.upstream?.locations['/api/'], {
+    auth: { enabled: true },
+    csrf: true,
+  });
 });
 
 test('resolveConfig preserves explicit authentication overrides on public-host services', (t) => {

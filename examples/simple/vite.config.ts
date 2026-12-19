@@ -7,7 +7,12 @@ export default defineConfig({
   plugins: [
     react(),
     visage({
-      services: { whoami: { image: 'traefik/whoami' } },
+      services: {
+        whoami: {
+          image: 'traefik/whoami',
+          upstream: { auth: { exchange: true } },
+        },
+      },
 
       remotes: {
         userinfo: {
@@ -17,7 +22,6 @@ export default defineConfig({
           directives: { rewrite: '^ /userinfo break' },
           locations: {
             '= /session/userinfo': { auth: { forward: 'access' } },
-            '= /exchange/userinfo': { auth: { exchange: true } },
           },
         },
       },

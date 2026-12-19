@@ -49,13 +49,26 @@ test.describe('authenticated session', () => {
     );
   });
 
-  test('exchange a token for the remote', async ({ page, baseURL }) => {
-    const exchange = await page.request.get('/exchange/userinfo', {
-      maxRedirects: 0,
-    });
-    await expect(exchange).toBeOK();
-    const claims = await exchange.json();
-    expect(claims.aud).toContain('https://idp.localhost:9001');
+  test('exchange the session ID token for a whoami access token', async ({
+    page,
+    baseURL,
+  }) => {
+    const response = await page.request.get('/whoami', { maxRedirects: 0 });
+    await expect(response).toBeOK();
+    const authorization = (await response.text()).match(
+      /^Authorization: (Bearer \S+)/im,
+    );
+    expect(authorization).toBeTruthy();
+    const userinfo = await page.request.get(
+      'https://idp.localhost:9001/userinfo',
+      {
+        headers: { Authorization: authorization![1] },
+        maxRedirects: 0,
+      },
+    );
+    await expect(userinfo).toBeOK();
+    const claims = await userinfo.json();
+    expect(claims.aud).toContain('http://whoami');
     expect(claims.azp).toBe(baseURL);
     expect(await page.pageErrors()).toEqual([]);
   });
@@ -63,7 +76,7 @@ test.describe('authenticated session', () => {
   test('popup recovery using the IdP session', async ({ page, context }) => {
     await context.clearCookies({ name: '__Host-sess' });
 
-    await page.getByRole('button', { name: 'Revalidate /whoami/' }).click();
+    await page.getByRole('button', { name: 'Revalidate /whoami' }).click();
     const signIn = page.getByRole('button', { name: 'Sign back in' });
     const opened = page.waitForEvent('popup');
     await signIn.click();
@@ -71,7 +84,7 @@ test.describe('authenticated session', () => {
     if (!popup.isClosed()) await popup.waitForEvent('close');
 
     await expect(signIn).toBeHidden();
-    const response = await page.request.get('/whoami/', { maxRedirects: 0 });
+    const response = await page.request.get('/whoami', { maxRedirects: 0 });
     await expect(response).toBeOK();
     expect(await page.pageErrors()).toEqual([]);
   });
@@ -79,7 +92,7 @@ test.describe('authenticated session', () => {
   test('popup recovery using credentials', async ({ page, context }) => {
     await context.clearCookies();
 
-    await page.getByRole('button', { name: 'Revalidate /whoami/' }).click();
+    await page.getByRole('button', { name: 'Revalidate /whoami' }).click();
     const signIn = page.getByRole('button', { name: 'Sign back in' });
     const opened = page.waitForEvent('popup');
     await signIn.click();
@@ -93,7 +106,7 @@ test.describe('authenticated session', () => {
     await closed;
 
     await expect(signIn).toBeHidden();
-    const response = await page.request.get('/whoami/', { maxRedirects: 0 });
+    const response = await page.request.get('/whoami', { maxRedirects: 0 });
     await expect(response).toBeOK();
     expect(await page.pageErrors()).toEqual([]);
   });

@@ -53,12 +53,12 @@ export type VisageOptions = {
    * Additional or replacement Docker Compose services managed with the Vite
    * dev-server lifecycle.
    */
-  readonly services?: Record<string, VisageService>;
+  readonly services?: { readonly [name: string]: VisageService };
   /**
    * Remotes are proxy targets whose processes Visage does not manage. Remote
    * and service names must be distinct.
    */
-  readonly remotes?: Record<string, VisageUpstream>;
+  readonly remotes?: { readonly [name: string]: VisageUpstream };
 };
 
 /** Mount options, keyed by the container target in a service's mounts map. */
@@ -453,7 +453,7 @@ export type VisageService = {
    */
   readonly host?: string;
   /** Mounts keyed by container target. Matching volume names share storage. */
-  readonly mounts?: Readonly<Record<string, VisageMount>>;
+  readonly mounts?: { readonly [name: string]: VisageMount };
   /**
    * Additional shared Docker networks.
    *
@@ -500,10 +500,7 @@ export type VisageUpstream = VisageProxyPolicy & {
    * Omitting `locations` mounts `/` under the resolved prefix.
    */
   readonly locations?:
-    | {
-        readonly [path: string]: VisageProxyPolicy | boolean;
-      }
-    | false;
+    false | { readonly [path: string]: VisageProxyPolicy | boolean };
   /** Additional raw NGINX http context. */
   readonly http?: string;
 };
@@ -521,12 +518,21 @@ export type VisageProxyPolicy = {
      */
     readonly enabled?: boolean;
     /**
-     * Token forwarding behavior for the upstream `Authorization` header. Set
-     * to `false` to omit a bearer token. Set to `true` to forward the
-     * default bearer token for the upstream kind: an OAuth access token for
-     * remotes, or an OIDC ID token for services.
+     * Session token to exchange. Set to `true` or `'id'` for the ID token,
+     * or `'access'` for the access token.
      *
-     * Use `'id'` or `'access'` to force a specific token kind.
+     * @defaultValue `false`
+     */
+    readonly exchange?: boolean | 'id' | 'access';
+    /**
+     * Token forwarding behavior for the upstream `Authorization` header.
+     *
+     * - Set to `false` to omit a bearer token from forwarded requests.
+     * - Without exchange, `true` forwards an access token to remotes or an ID
+     *   token to services.
+     * - With exchange enabled, omitting `forward` or setting it to `true`
+     *   requests and forwards an access token.
+     * - Use `'id'` or `'access'` to force a specific token kind.
      *
      * @defaultValue `false`
      */
@@ -564,7 +570,5 @@ export type VisageProxyPolicy = {
    * String values render once; array values render once per item. These are
    * merged with Visage's default directives.
    */
-  readonly directives?: {
-    readonly [name: string]: string | readonly string[];
-  };
+  readonly directives?: { readonly [name: string]: string | readonly string[] };
 };

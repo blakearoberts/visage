@@ -18,10 +18,10 @@ export function writeOauth2ProxyConfig(config: VisageConfig): void {
 }
 
 function renderOauth2ProxyConfig(config: VisageConfig): string {
-  const port = config.services.oauth2_proxy.upstream!.port;
+  const { host, port } = config.services.oauth2_proxy.upstream!;
   const { issuer, authorization, token, jwks } = config.app.client;
   const data = {
-    http_address: `127.0.0.1:${port}`,
+    http_address: `${host}:${port}`,
     metrics_address: '0.0.0.0:4181',
     provider: 'oidc',
     oidc_issuer_url: issuer,

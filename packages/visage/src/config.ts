@@ -11,7 +11,6 @@ import type {
   VisageDexSessions,
   VisageDexUser,
   VisageMount,
-  VisageOAuthClient,
   VisageOIDCClient,
   VisageOptions,
   VisageProxyPolicy,
@@ -25,26 +24,6 @@ type ResolvedCookiePolicy = {
   readonly cookie_refresh: string;
   readonly cookie_domains?: readonly string[];
   readonly cookie_path: string;
-};
-
-type ResolvedDexConfig = {
-  readonly issuer: string;
-  readonly storage: { readonly type: 'memory' };
-  readonly web: { readonly http: string };
-  readonly oauth2: { readonly skipApprovalScreen: true };
-  readonly staticClients: readonly {
-    readonly id: string;
-    readonly name: string;
-    readonly public?: true;
-    readonly secret?: string;
-    readonly refreshTokenLifetime: 'session';
-    readonly postLogoutRedirectURIs: readonly string[];
-    readonly redirectURIs: readonly string[];
-  }[];
-  readonly enablePasswordDB: true;
-  readonly expiry: VisageDexExpiry;
-  readonly sessions: VisageDexSessions;
-  readonly users: readonly Required<VisageDexUser>[];
 };
 
 type ResolvedClient = {
@@ -74,23 +53,43 @@ type ResolvedVisageOptions = {
   readonly cookie: ResolvedCookiePolicy;
   readonly scopes: readonly string[];
   readonly client: ResolvedClient;
-  readonly dex?: VisageDexOptions & {
-    readonly issuer: string;
-    readonly staticClients: readonly ResolvedClient[];
-  };
+  readonly dex?: Required<VisageDexOptions>;
   readonly secrets: { readonly [name: string]: string };
   readonly services: {
     readonly [name: string]: VisageService & {
+      readonly upstream?: ResolvedUpstream;
       readonly client?: ResolvedClient;
     };
   };
-  readonly remotes: { readonly [name: string]: VisageUpstream };
+  readonly remotes: { readonly [name: string]: ResolvedUpstream };
+};
+
+type ResolvedDexConfig = {
+  readonly issuer: string;
+  readonly storage: { readonly type: 'memory' };
+  readonly web: { readonly http: string };
+  readonly oauth2: { readonly skipApprovalScreen: true };
+  readonly staticClients: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly public?: true;
+    readonly secret?: string;
+    readonly trustedPeers?: readonly string[];
+    readonly refreshTokenLifetime?: 'session';
+    readonly postLogoutRedirectURIs?: readonly string[];
+    readonly redirectURIs?: readonly string[];
+  }[];
+  readonly enablePasswordDB: true;
+  readonly expiry: VisageDexExpiry;
+  readonly sessions: VisageDexSessions;
+  readonly users: readonly Required<VisageDexUser>[];
 };
 
 type ResolvedProxyPolicy = {
   readonly ws: boolean;
   readonly auth: {
     readonly enabled: boolean;
+    readonly exchange: false | 'id' | 'access';
     readonly forward: false | 'id' | 'access';
   };
   readonly csrf: boolean;
@@ -99,6 +98,7 @@ type ResolvedProxyPolicy = {
 };
 
 type ResolvedUpstream = {
+  readonly client?: ResolvedClient;
   readonly scheme: 'http' | 'https';
   readonly host: string;
   readonly port: number;
@@ -106,7 +106,7 @@ type ResolvedUpstream = {
   readonly http?: string;
 };
 
-type ResolvedService = Omit<VisageService, 'mounts'> & {
+type ResolvedService = Omit<VisageService, 'client' | 'mounts'> & {
   readonly volumes?: readonly {
     readonly type: 'bind' | 'volume' | 'tmpfs';
     readonly target: string;
@@ -172,7 +172,9 @@ const BaseServiceDex = {
   image: DockerImages.dex.image,
   read_only: false,
   command: ['dex', 'serve', '/etc/dex/dex.yaml'],
-  mounts: { '/etc/dex/dex.yaml': { bind: './dex.yaml', read_only: true } },
+  mounts: {
+    '/etc/dex/dex.yaml': { bind: '.visage/dex.yaml', read_only: true },
+  },
   environment: { DEX_SESSIONS_ENABLED: 'true' },
   network_mode: 'service:nginx',
   restart: 'always',
@@ -181,6 +183,13 @@ const BaseServiceDex = {
     scheme: 'http',
     port: 5556,
     prefix: '',
+    http: `
+      map "$request_method:$uri" $dex_password_limit_key {
+          default "";
+          ~^POST:/auth/[^/]+/login$ $binary_remote_addr;
+      }
+      limit_req_zone $dex_password_limit_key zone=dex_password:1m rate=1r/s;
+    `,
     locations: {
       '/': true,
       '= /token': { headers: { Authorization: '$http_authorization' } },
@@ -197,8 +206,10 @@ const BaseServiceDex = {
 } as const satisfies VisageService;
 
 const BaseServiceNginx = {
+  client: { redirectUri: undefined, postLogoutRedirectUri: undefined },
   secrets: ['VISAGE_EDGE_KEY'],
   image: DockerImages.nginx.image,
+  extra_hosts: ['host.docker.internal:host-gateway'],
   restart: 'always',
   upstream: false,
   user: `${process.getuid?.() ?? 101}:${process.getgid?.() ?? 101}`,
@@ -207,20 +218,24 @@ const BaseServiceNginx = {
     OTEL_SERVICE_NAME: 'nginx',
   },
   mounts: {
-    '/etc/nginx/certs': { bind: './nginx/certs', read_only: true },
-    '/etc/nginx/nginx.conf': { bind: './nginx/nginx.conf', read_only: true },
+    '/etc/nginx/certs': { bind: '.visage/nginx/certs', read_only: true },
+    '/etc/nginx/nginx.conf': {
+      bind: '.visage/nginx/nginx.conf',
+      read_only: true,
+    },
     '/etc/nginx/http.d': { mode: 0o1777 },
     '/var/cache/nginx': { mode: 0o1777 },
   },
 } as const satisfies VisageService;
 
 const BaseServiceOAuth2Proxy = {
+  client: { redirectUri: undefined, postLogoutRedirectUri: undefined },
   secrets: ['OAUTH2_PROXY_COOKIE_SECRET'],
   image: DockerImages.oauth2_proxy.image,
   command: ['--config', '/etc/oauth2-proxy/config.toml'],
   mounts: {
     '/etc/oauth2-proxy/config.toml': {
-      bind: './oauth2-proxy.toml',
+      bind: '.visage/oauth2-proxy.toml',
       read_only: true,
     },
   },
@@ -251,12 +266,20 @@ const BaseServiceOTelCollector = {
   upstream: {
     port: 4318,
     prefix: '/t',
-    directives: { rewrite: '^/t(?:/(.*))?$ /$1 break' },
   },
 } as const satisfies VisageService;
 
+const BaseServiceViteLoopback = {
+  image: DockerImages.socat.image,
+  extra_hosts: ['host.docker.internal:host-gateway'],
+  network_mode: 'host',
+  profiles: ['linux'],
+  restart: 'always',
+  upstream: false,
+} as const satisfies VisageService;
+
 const DefaultProxyPolicy = {
-  auth: { enabled: true, forward: false },
+  auth: { enabled: true, exchange: false, forward: false },
   csrf: true,
   ws: false,
   headers: {
@@ -285,24 +308,243 @@ const DefaultProxyPolicy = {
 export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
   const { host = 'localhost', port = 9001 } = options;
   const telemetry = options.telemetry === true ? {} : options.telemetry;
-  const { secrets, remotes, ...rest } = resolveClients(host, port, options);
+  const fluentd = telemetry
+    ? (telemetry.fluentd ?? '127.0.0.1:24224')
+    : undefined;
+  const dex = resolveDexOptions(options);
+  const services = Object.fromEntries(
+    Object.entries<VisageService>({
+      ...options.services,
+      ...(dex && { dex: resolveDexService(options) }),
+      nginx: resolveNginxService(options, port),
+      oauth2_proxy: resolveOAuth2ProxyService(options, dex),
+      ...(fluentd !== undefined && {
+        otelcol: resolveOTelCollectorService(options, fluentd),
+      }),
+      vite_loopback: {
+        ...BaseServiceViteLoopback,
+        ...options.services?.vite_loopback,
+      },
+    }).map(([name, { upstream: override, ...service }]) => {
+      if (override === false) return [name, service] as const;
+      const upstream = typeof override === 'object' ? override : {};
+      const resolved = resolveUpstream(
+        name,
+        {
+          ...upstream,
+          auth: {
+            ...upstream.auth,
+            enabled: upstream.auth?.enabled ?? service.host === undefined,
+          },
+          prefix:
+            upstream.prefix ?? (service.host === undefined ? undefined : ''),
+        },
+        'id',
+      );
+      return [name, { ...service, upstream: resolved }] as const;
+    }),
+  );
+  const client = resolveAppClient(
+    host,
+    port,
+    options.client,
+    services.dex?.host,
+  );
+  const issuer = new URL(client.issuer);
+  const remotes = Object.fromEntries(
+    Object.entries<VisageUpstream>({
+      ...options.remotes,
+      ...(!dex && {
+        idp: {
+          scheme: issuer.protocol === 'https:' ? 'https' : 'http',
+          host: issuer.hostname,
+          port: Number(issuer.port) || undefined,
+          locations: false,
+          ...options.remotes?.idp,
+        },
+      }),
+    }).map(([name, upstream]) => [
+      name,
+      resolveUpstream(
+        name,
+        {
+          ...upstream,
+          scheme: upstream.scheme ?? 'https',
+          headers: { Host: upstream.host ?? name, ...upstream.headers },
+        },
+        'access',
+      ),
+    ]),
+  );
+
+  for (const name of Object.keys(remotes)) {
+    if (Object.hasOwn(services, name)) {
+      throw new Error('Remote and service names must be distinct');
+    }
+  }
+
+  const { secrets, clients } = resolveClients(
+    host,
+    port,
+    client,
+    services,
+    remotes,
+  );
+
   return {
     dir: resolve(options.dir ?? process.cwd()),
     host,
     port,
+    client,
     secrets: {
       VISAGE_EDGE_KEY: randomBytes(32).toString('base64url'),
       OAUTH2_PROXY_COOKIE_SECRET: randomBytes(32).toString('base64url'),
       ...secrets,
     },
-    telemetry: telemetry
-      ? { fluentd: telemetry.fluentd ?? '127.0.0.1:24224' }
-      : false,
+    telemetry: fluentd === undefined ? false : { fluentd },
     scopes: options.scopes ?? ['openid', 'offline_access'],
     cookie: resolveCookiePolicy(options),
-    remotes: { ...options.remotes, ...remotes },
-    ...rest,
+    services: Object.fromEntries(
+      Object.entries(services).map(([name, { client: _, ...service }]) => {
+        const client = clients[name];
+        if (!client) return [name, service] as const;
+        return [
+          name,
+          {
+            ...service,
+            client,
+            ...(!client.public && {
+              secrets: [clientSecretName(client), ...(service.secrets ?? [])],
+            }),
+          },
+        ] as const;
+      }),
+    ),
+    remotes: Object.fromEntries(
+      Object.entries(remotes).map(([name, upstream]) => [
+        name,
+        clients[name] ? { ...upstream, client: clients[name] } : upstream,
+      ]),
+    ),
+    ...(dex && { dex }),
   };
+}
+
+function resolveDexOptions(
+  options: VisageOptions,
+): ResolvedVisageOptions['dex'] {
+  if (options.client?.issuer !== undefined) return undefined;
+  return {
+    ...options.dex,
+    expiry: {
+      idTokens: '1m',
+      ...options.dex?.expiry,
+      refreshTokens: {
+        reuseInterval: '1s',
+        validIfNotUsedFor: '720h',
+        absoluteLifetime: '720h',
+        ...options.dex?.expiry?.refreshTokens,
+      },
+    },
+    sessions: {
+      absoluteLifetime: '720h',
+      validIfNotUsedFor: '720h',
+      ssoSharedWithDefault: 'all',
+      ...options.dex?.sessions,
+    },
+    users: options.dex?.users ?? [
+      { email: 'user@example.com', password: 'visage-password' },
+    ],
+  };
+}
+
+function resolveDexService(options: VisageOptions) {
+  const dex = options.services?.dex ?? {};
+  return {
+    ...BaseServiceDex,
+    ...dex,
+    mounts: { ...BaseServiceDex.mounts, ...dex.mounts },
+    upstream:
+      dex.upstream === false
+        ? false
+        : {
+            ...BaseServiceDex.upstream,
+            ...(typeof dex.upstream === 'object' ? dex.upstream : {}),
+          },
+    environment: { ...BaseServiceDex.environment, ...dex.environment },
+  } satisfies VisageService;
+}
+
+function resolveNginxService(options: VisageOptions, port: number) {
+  const nginx = options.services?.nginx ?? {};
+  return {
+    ...BaseServiceNginx,
+    ...nginx,
+    ...(options.telemetry && {
+      depends_on: ['otelcol', ...(nginx.depends_on ?? [])],
+    }),
+    ports: [`127.0.0.1:${port}:${port}`],
+    environment: {
+      ...BaseServiceNginx.environment,
+      ...nginx.environment,
+    },
+    mounts: { ...BaseServiceNginx.mounts, ...nginx.mounts },
+    secrets: [...BaseServiceNginx.secrets, ...(nginx.secrets ?? [])],
+    extra_hosts: [
+      ...BaseServiceNginx.extra_hosts,
+      ...(nginx.extra_hosts ?? []),
+    ],
+  } satisfies VisageService;
+}
+
+function resolveOAuth2ProxyService(
+  options: VisageOptions,
+  dex: ResolvedVisageOptions['dex'],
+) {
+  const oauth2Proxy = options.services?.oauth2_proxy ?? {};
+  return {
+    ...BaseServiceOAuth2Proxy,
+    ...oauth2Proxy,
+    ...(dex && {
+      depends_on: ['dex', ...(oauth2Proxy.depends_on ?? [])],
+    }),
+    mounts: { ...BaseServiceOAuth2Proxy.mounts, ...oauth2Proxy.mounts },
+    secrets: [
+      ...BaseServiceOAuth2Proxy.secrets,
+      ...(oauth2Proxy.secrets ?? []),
+    ],
+    upstream: oauth2Proxy.upstream !== false && {
+      ...BaseServiceOAuth2Proxy.upstream,
+      ...(typeof oauth2Proxy.upstream === 'object' ? oauth2Proxy.upstream : {}),
+    },
+  } satisfies VisageService;
+}
+
+function resolveOTelCollectorService(options: VisageOptions, fluentd: string) {
+  const otelcol = options.services?.otelcol ?? {};
+  const upstream = typeof otelcol.upstream === 'object' ? otelcol.upstream : {};
+  const prefix = (
+    upstream.prefix ?? BaseServiceOTelCollector.upstream.prefix
+  ).replace(/\/+$/, '');
+  const pattern = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return {
+    ...BaseServiceOTelCollector,
+    ports: [`${fluentd}:24224`],
+    ...otelcol,
+    upstream: otelcol.upstream !== false && {
+      ...BaseServiceOTelCollector.upstream,
+      ...upstream,
+      prefix,
+      directives: {
+        ...(prefix && { rewrite: `^${pattern}(?:/(.*))?$ /$1 break` }),
+        ...upstream.directives,
+      },
+    },
+    environment: {
+      ...BaseServiceOTelCollector.environment,
+      ...otelcol.environment,
+    },
+  } satisfies VisageService;
 }
 
 export function clientSecretName({ issuer, name }: ResolvedClient): string {
@@ -310,77 +552,106 @@ export function clientSecretName({ issuer, name }: ResolvedClient): string {
   return `VISAGE_${hostname}_${name.toUpperCase()}_CLIENT_SECRET`;
 }
 
-function resolveClient(
-  issuer: string,
-  name: string,
-  origin: string,
-  { redirectUri, ...options }: VisageOIDCClient | VisageOAuthClient = {},
+function resolveAppClient(
+  host: string,
+  port: number,
+  {
+    redirectUri,
+    postLogoutRedirectUri,
+    ...client
+  }: VisageOIDCClient | undefined = {},
+  dexHost?: string,
 ): ResolvedClient {
-  const id = options.id ?? origin;
+  const origin = `https://${host}:${port}`;
+  const issuer =
+    client?.issuer ?? `https://${dexHost ?? BaseServiceDex.host}:${port}`;
+  const id = client.id ?? origin;
   return {
-    public: false,
-    ...options,
-    issuer: options.issuer ?? issuer,
+    end_session_endpoint: issuer.replace(/(?<!\/)\/+$/, '') + '/logout',
+    ...client,
+    public: client.public ?? false,
+    issuer,
     id,
-    name: /^[a-zA-Z0-9_.-]+$/.test(id) ? id : name,
+    name: /^[a-zA-Z0-9_.-]+$/.test(id) ? id : 'app',
     redirectUris: [redirectUri ?? `${origin}/session/callback`],
-    postLogoutRedirectUris:
-      'postLogoutRedirectUri' in options && options.postLogoutRedirectUri
-        ? [options.postLogoutRedirectUri]
-        : [origin],
+    postLogoutRedirectUris: postLogoutRedirectUri
+      ? [postLogoutRedirectUri]
+      : [origin],
   };
 }
 
 function resolveClients(
   host: string,
   port: number,
-  options: VisageOptions,
+  app: ResolvedClient,
+  services: { readonly [name: string]: VisageService },
+  remotes: { readonly [name: string]: ResolvedUpstream },
 ): {
-  readonly client: ResolvedVisageOptions['client'];
-  readonly dex?: ResolvedVisageOptions['dex'];
-  readonly remotes?: ResolvedVisageOptions['remotes'];
   readonly secrets: ResolvedVisageOptions['secrets'];
-  readonly services: ResolvedVisageOptions['services'];
+  readonly clients: Record<string, ResolvedClient>;
 } {
-  const origin = `https://${host}:${port}`;
-  const issuer =
-    options.client?.issuer ??
-    `https://${options.services?.dex?.host ?? BaseServiceDex.host}:${port}`;
-  const app = resolveClient(issuer, 'app', origin, {
-    end_session_endpoint: issuer.replace(/(?<!\/)\/+$/, '') + '/logout',
-    ...options.client,
-  });
-  const {
-    protocol: issuerProtocol,
-    hostname: issuerHostname,
-    port: issuerPort,
-  } = new URL(app.issuer);
-  const clients: Record<string, Record<string, ResolvedClient>> = {
-    [issuer]: Object.create(null),
+  const registrations: Record<string, Record<string, ResolvedClient>> = {
+    [app.issuer]: Object.create(null),
   };
-  clients[issuer][app.id] = app;
-  for (const [name, service] of Object.entries(options.services ?? {})) {
+  registrations[app.issuer][app.id] = app;
+  const clients: Record<string, ResolvedClient> = Object.create(null);
+  for (const [name, service] of Object.entries(services)) {
     if (!service.client) continue;
     const origin = `https://${service.host ?? host}:${port}`;
-    const client = resolveClient(
-      service.client.issuer ?? app.issuer,
-      name,
-      origin,
-      service.client,
+    const issuer = service.client.issuer ?? app.issuer;
+    const id =
+      service.client.id ??
+      (service.host === undefined && issuer === app.issuer ? app.id : origin);
+    const { redirectUri, postLogoutRedirectUri, ...client } = {
+      redirectUri: `${origin}/session/callback`,
+      postLogoutRedirectUri: origin,
+      ...service.client,
+      public:
+        service.client.public ??
+        (issuer === app.issuer && id === app.id && app.public),
+    };
+    const shared =
+      (clients[name] ??=
+      (registrations[issuer] ??= Object.create(null))[id] ??=
+        {
+          ...client,
+          issuer,
+          id,
+          name: /^[a-zA-Z0-9_.-]+$/.test(id) ? id : name,
+          redirectUris: [],
+          postLogoutRedirectUris: [],
+        });
+    if (client.public !== shared.public) {
+      throw new Error('Shared OAuth clients must agree on public status');
+    }
+    if (redirectUri && !shared.redirectUris.includes(redirectUri)) {
+      shared.redirectUris.push(redirectUri);
+    }
+    if (
+      postLogoutRedirectUri &&
+      !shared.postLogoutRedirectUris.includes(postLogoutRedirectUri)
+    ) {
+      shared.postLogoutRedirectUris.push(postLogoutRedirectUri);
+    }
+  }
+  for (const [name, remote] of Object.entries(remotes)) {
+    const { scheme, host, port, locations } = remote;
+    const exchange = Object.values(locations).some(
+      ({ auth }) => auth.enabled && auth.exchange && auth.forward,
     );
-    clients[client.issuer] ??= Object.create(null);
-    const { redirectUris, postLogoutRedirectUris } = (clients[client.issuer][
-      client.id
-    ] ??= client);
-    Object.assign(redirectUris, [
-      ...new Set([...redirectUris, ...client.redirectUris]),
-    ]);
-    Object.assign(postLogoutRedirectUris, [
-      ...new Set([...postLogoutRedirectUris, ...client.postLogoutRedirectUris]),
-    ]);
+    if (!exchange) continue;
+    const id = new URL(`${scheme}://${host}:${port}`).origin;
+    clients[name] = registrations[app.issuer][id] ??= {
+      id,
+      name,
+      issuer: app.issuer,
+      public: true,
+      redirectUris: [],
+      postLogoutRedirectUris: [],
+    };
   }
   const secrets: Record<string, string> = {};
-  for (const client of Object.values(clients).flatMap(Object.values)) {
+  for (const client of Object.values(registrations).flatMap(Object.values)) {
     if (client.public) continue;
     const name = clientSecretName(client);
     if (Object.hasOwn(secrets, name)) {
@@ -388,50 +659,7 @@ function resolveClients(
     }
     secrets[name] = client.secret ?? randomBytes(32).toString('base64url');
   }
-  return {
-    secrets,
-    client: app,
-    services: Object.fromEntries(
-      Object.entries(options.services ?? {}).map(
-        ([name, { client, ...service }]) => {
-          if (!client) return [name, service] as const;
-          const issuer = client.issuer ?? app.issuer;
-          const origin = `https://${service.host ?? host}:${port}`;
-          const id = client.id ?? origin;
-          const shared = clients[issuer][id];
-          return [
-            name,
-            {
-              ...service,
-              client: shared,
-              ...(!shared.public && {
-                secrets: [clientSecretName(shared), ...(service.secrets ?? [])],
-              }),
-            },
-          ] as const;
-        },
-      ),
-    ),
-    ...(options.client?.issuer === undefined
-      ? {
-          dex: {
-            issuer: app.issuer,
-            staticClients: Object.values(clients[app.issuer]),
-            ...options.dex,
-          } satisfies ResolvedVisageOptions['dex'],
-        }
-      : {
-          remotes: {
-            idp: {
-              scheme: issuerProtocol === 'https:' ? 'https' : 'http',
-              host: issuerHostname,
-              port: Number(issuerPort) || undefined,
-              locations: false,
-              ...options.remotes?.idp,
-            } satisfies VisageUpstream,
-          },
-        }),
-  };
+  return { secrets, clients };
 }
 
 function resolveCookiePolicy({ cookie = {} }: VisageOptions) {
@@ -458,13 +686,8 @@ export function resolveConfig(
 ): VisageConfig {
   const cache = join(options.dir, '.visage');
   const packageName = resolvePackage(options.dir);
-  const services = resolveServicesConfig(packageName, cache, options);
-  for (const name of Object.keys(options.remotes)) {
-    if (Object.hasOwn(services, name)) {
-      throw new Error('Remote and service names must be distinct');
-    }
-  }
-  const dex = resolveDexConfig(options);
+  const services = resolveServicesConfig(options, packageName);
+  const dex = resolveDexConfig(options, services.dex?.upstream);
   const app = {
     host: options.host,
     port: options.port,
@@ -478,7 +701,7 @@ export function resolveConfig(
     },
     cookie: options.cookie,
     scopes: options.scopes,
-    upstream: resolveUpstreamConfig(
+    upstream: resolveUpstream(
       'app',
       {
         ...BaseAppUpstream,
@@ -515,36 +738,35 @@ export function resolveConfig(
     app,
     dex,
     services,
-    remotes: Object.fromEntries(
-      Object.entries(options.remotes).map(([name, upstream]) => [
-        name,
-        resolveUpstreamConfig(
-          name,
-          {
-            ...upstream,
-            scheme: upstream.scheme ?? 'https',
-            headers: { Host: upstream.host ?? name, ...upstream.headers },
-          },
-          'access',
-        ),
-      ]),
-    ),
+    remotes: options.remotes,
   };
 }
 
 function resolveDexConfig(
   options: ResolvedVisageOptions,
+  upstream?: ResolvedUpstream,
 ): ResolvedDexConfig | undefined {
   const { dex } = options;
   if (dex === undefined) return undefined;
+  const { host, port } = upstream ?? BaseServiceDex.upstream;
   return {
-    issuer: dex.issuer,
+    issuer: options.client.issuer,
     storage: { type: 'memory' },
     web: {
-      http: `${BaseServiceDex.upstream.host}:${BaseServiceDex.upstream.port}`,
+      http: `${host}:${port}`,
     },
     oauth2: { skipApprovalScreen: true },
-    staticClients: dex.staticClients.map((client) => ({
+    staticClients: Object.values(
+      Object.fromEntries([
+        [options.client.id, options.client],
+        ...Object.values({ ...options.services, ...options.remotes }).flatMap(
+          ({ client }) =>
+            client?.issuer === options.client.issuer
+              ? [[client.id, client] as const]
+              : [],
+        ),
+      ]),
+    ).map((client) => ({
       id: client.id,
       name: client.name,
       ...(client.public
@@ -552,30 +774,21 @@ function resolveDexConfig(
         : {
             secret: `{{ file.Read "/run/secrets/${clientSecretName(client)}" }}`,
           }),
-      refreshTokenLifetime: 'session',
-      redirectURIs: client.redirectUris,
-      postLogoutRedirectURIs: client.postLogoutRedirectUris,
+      ...(client.id !== options.client.id && {
+        trustedPeers: [options.client.id],
+      }),
+      ...(client.redirectUris.length > 0 && {
+        refreshTokenLifetime: 'session',
+        redirectURIs: client.redirectUris,
+      }),
+      ...(client.postLogoutRedirectUris.length > 0 && {
+        postLogoutRedirectURIs: client.postLogoutRedirectUris,
+      }),
     })),
     enablePasswordDB: true,
-    expiry: {
-      idTokens: '1m',
-      ...dex.expiry,
-      refreshTokens: {
-        reuseInterval: '1s',
-        validIfNotUsedFor: '720h',
-        absoluteLifetime: '720h',
-        ...dex.expiry?.refreshTokens,
-      },
-    },
-    sessions: {
-      absoluteLifetime: '720h',
-      validIfNotUsedFor: '720h',
-      ssoSharedWithDefault: 'all',
-      ...dex.sessions,
-    },
-    users: (
-      dex.users ?? [{ email: 'user@example.com', password: 'visage-password' }]
-    ).map((user) => ({
+    expiry: dex.expiry,
+    sessions: dex.sessions,
+    users: dex.users.map((user) => ({
       email: user.email,
       password: user.password,
       username: user.username ?? user.email.split('@', 1)[0],
@@ -595,198 +808,100 @@ function resolvePackage(root: string): string {
 }
 
 function resolveServicesConfig(
-  packageName: string,
-  cache: string,
   options: ResolvedVisageOptions & { readonly appPort: number },
+  packageName: string,
 ): { readonly [name: string]: ResolvedService } {
-  const {
-    services: { dex = {}, nginx = {}, oauth2_proxy = {} },
-    telemetry,
-  } = options;
-  const services: ResolvedVisageOptions['services'] = {
-    ...options.services,
-    ...(options.dex !== undefined
-      ? {
-          dex: {
-            ...BaseServiceDex,
-            ...dex,
-            mounts: { ...BaseServiceDex.mounts, ...dex.mounts },
-            secrets: [
-              ...options.dex.staticClients.flatMap((client) =>
-                client.public ? [] : [clientSecretName(client)],
-              ),
-              ...(dex.secrets ?? []),
-            ],
-            upstream:
-              dex.upstream === false
-                ? false
-                : {
-                    ...BaseServiceDex.upstream,
-                    http: `
-                      map "$request_method:$uri" $dex_password_limit_key {
-                          default "";
-                          ~^POST:/auth/[^/]+/login$ $binary_remote_addr;
-                      }
-                      limit_req_zone $dex_password_limit_key zone=dex_password:1m rate=1r/s;`,
-                    ...(typeof dex.upstream === 'object' ? dex.upstream : {}),
-                  },
-            environment: { ...BaseServiceDex.environment, ...dex.environment },
-          },
-        }
-      : {}),
-    nginx: {
-      ...BaseServiceNginx,
-      ...nginx,
-      ...(telemetry && {
-        depends_on: ['otelcol', ...(nginx.depends_on ?? [])],
-      }),
-      ports: [`127.0.0.1:${options.port}:${options.port}`],
-      environment: {
-        ...BaseServiceNginx.environment,
-        OTEL_SERVICE_NAMESPACE: packageName,
-        ...nginx.environment,
-      },
-      mounts: { ...BaseServiceNginx.mounts, ...nginx.mounts },
-      secrets: [...BaseServiceNginx.secrets, ...(nginx.secrets ?? [])],
-      extra_hosts: [
-        'host.docker.internal:host-gateway',
-        ...(nginx.extra_hosts ?? []),
-      ],
-    },
-    oauth2_proxy: {
-      ...BaseServiceOAuth2Proxy,
-      ...oauth2_proxy,
-      ...(options.dex
-        ? { depends_on: ['dex', ...(oauth2_proxy.depends_on ?? [])] }
-        : {}),
-      mounts: { ...BaseServiceOAuth2Proxy.mounts, ...oauth2_proxy.mounts },
-      secrets: [
-        ...BaseServiceOAuth2Proxy.secrets,
-        ...(options.client.public ? [] : [clientSecretName(options.client)]),
-        ...(oauth2_proxy.secrets ?? []),
-      ],
-      upstream: {
-        ...BaseServiceOAuth2Proxy.upstream,
-        ...(typeof oauth2_proxy.upstream === 'object'
-          ? oauth2_proxy.upstream
-          : {}),
-      },
-    },
-    ...(telemetry
-      ? {
-          otelcol: {
-            ...BaseServiceOTelCollector,
-            ports:
-              telemetry.fluentd === undefined
-                ? []
-                : [`${telemetry.fluentd}:24224`],
-            ...(options.services.otelcol ?? {}),
-            environment: {
-              ...BaseServiceOTelCollector.environment,
-              ...(options.services.otelcol?.environment ?? {}),
-            },
-          },
-        }
-      : {}),
-    vite_loopback: {
-      image: DockerImages.socat.image,
-      command:
-        `tcp-listen:${options.appPort},fork,bind=host.docker.internal ` +
-        `tcp-connect:127.0.0.1:${options.appPort}`,
-      extra_hosts: ['host.docker.internal:host-gateway'],
-      network_mode: 'host',
-      profiles: ['linux'],
-      restart: 'always',
-      upstream: false,
-      ...options.services.vite_loopback,
-    },
-  };
+  const { appPort, client: app, services, telemetry } = options;
   return Object.fromEntries(
-    Object.entries(services).map(
-      ([name, { upstream: override, networks, mounts, ...service }]) => {
-        const upstream = typeof override === 'object' ? override : {};
-        return [
-          name,
-          {
-            read_only: !service.secrets?.length,
-            ...(telemetry && telemetry.fluentd !== undefined
-              ? {
-                  logging: {
-                    driver: 'fluentd',
-                    options: {
-                      'fluentd-address': telemetry.fluentd,
-                      'fluentd-async': 'true',
-                      'cache-disabled': 'true',
-                      tag: `${packageName}/${name}|{{.ImageName}}`,
-                    },
-                  },
-                }
-              : {}),
-            ...service,
-            ...(service.build !== undefined && {
-              build: resolve(options.dir, service.build),
-            }),
-            ...(mounts === undefined && service.host === undefined
-              ? {}
-              : {
-                  volumes: Object.entries<VisageMount>({
-                    ...(service.host === undefined
-                      ? {}
-                      : {
-                          '/etc/ssl/certs/visage.pem': {
-                            bind: resolve(cache, './nginx/certs/ca.crt'),
-                            read_only: true,
-                          },
-                        }),
-                    ...mounts,
-                  }).map(([target, { read_only, ...mount }]) => ({
-                    target,
-                    read_only,
-                    ...('bind' in mount
-                      ? {
-                          type: 'bind' as const,
-                          source: resolve(
-                            options.services[name]?.mounts?.[target]
-                              ? options.dir
-                              : cache,
-                            mount.bind,
-                          ),
-                        }
-                      : 'volume' in mount
-                        ? { type: 'volume' as const, source: mount.volume }
-                        : { type: 'tmpfs' as const, tmpfs: mount }),
-                  })),
-                }),
-            ...(service.network_mode === undefined
-              ? { networks: [...new Set([name, ...(networks ?? [])])] }
-              : {}),
-            ...(override === false
-              ? {}
-              : {
-                  upstream: resolveUpstreamConfig(
-                    name,
-                    {
-                      ...upstream,
-                      auth: {
-                        ...upstream.auth,
-                        enabled:
-                          upstream.auth?.enabled ?? service.host === undefined,
-                      },
-                      prefix:
-                        upstream.prefix ??
-                        (service.host === undefined ? undefined : ''),
-                    },
-                    'id',
-                  ),
-                }),
-          } satisfies ResolvedService,
-        ];
+    Object.entries({
+      ...services,
+      ...(options.dex && {
+        dex: {
+          ...services.dex,
+          secrets: [
+            ...new Set([
+              ...(app.public ? [] : [clientSecretName(app)]),
+              ...Object.values(services).flatMap(({ client }) =>
+                client && !client.public && client.issuer === app.issuer
+                  ? [clientSecretName(client)]
+                  : [],
+              ),
+              ...(services.dex.secrets ?? []),
+            ]),
+          ],
+        },
+      }),
+      nginx: {
+        ...services.nginx,
+        environment: {
+          OTEL_SERVICE_NAMESPACE: packageName,
+          ...services.nginx.environment,
+        },
       },
-    ),
+      vite_loopback: {
+        command:
+          `tcp-listen:${appPort},fork,bind=host.docker.internal ` +
+          `tcp-connect:127.0.0.1:${appPort}`,
+        ...services.vite_loopback,
+      },
+    }).map(([name, { networks, mounts, ...service }]) => {
+      return [
+        name,
+        {
+          read_only: !service.secrets?.length,
+          ...(telemetry && telemetry.fluentd !== undefined
+            ? {
+                logging: {
+                  driver: 'fluentd',
+                  options: {
+                    'fluentd-address': telemetry.fluentd,
+                    'fluentd-async': 'true',
+                    'cache-disabled': 'true',
+                    tag: `${packageName}/${name}|{{.ImageName}}`,
+                  },
+                },
+              }
+            : {}),
+          ...service,
+          ...(service.build !== undefined && {
+            build: resolve(options.dir, service.build),
+          }),
+          ...(mounts === undefined && service.host === undefined
+            ? {}
+            : {
+                volumes: Object.entries<VisageMount>({
+                  ...(service.host === undefined
+                    ? {}
+                    : {
+                        '/etc/ssl/certs/visage.pem': {
+                          bind: '.visage/nginx/certs/ca.crt',
+                          read_only: true,
+                        },
+                      }),
+                  ...mounts,
+                }).map(([target, { read_only, ...mount }]) => ({
+                  target,
+                  read_only,
+                  ...('bind' in mount
+                    ? {
+                        type: 'bind' as const,
+                        source: resolve(options.dir, mount.bind),
+                      }
+                    : 'volume' in mount
+                      ? { type: 'volume' as const, source: mount.volume }
+                      : { type: 'tmpfs' as const, tmpfs: mount }),
+                })),
+              }),
+          ...(service.network_mode === undefined
+            ? { networks: [...new Set([name, ...(networks ?? [])])] }
+            : {}),
+        } satisfies ResolvedService,
+      ];
+    }),
   );
 }
 
-function resolveUpstreamConfig(
+function resolveUpstream(
   name: string,
   upstream: VisageUpstream,
   defaultForward: 'id' | 'access',
@@ -806,15 +921,27 @@ function resolveUpstreamConfig(
       ).flatMap(([location, override]) => {
         if (override === false) return [];
         const policy = override === true ? {} : override;
-        const auth = { ...upstream.auth, ...policy.auth };
-        const resolved = resolveUpstreamLocationConfig({
+        const {
+          enabled = true,
+          exchange = false,
+          forward = Boolean(exchange),
+        } = {
+          ...upstream.auth,
+          ...policy.auth,
+        };
+        const resolved = resolveUpstreamLocation({
           ...policy,
           ws: policy.ws ?? upstream.ws,
           csrf: policy.csrf ?? upstream.csrf,
           auth: {
-            enabled: auth.enabled ?? true,
+            enabled,
+            exchange: exchange === true ? 'id' : exchange,
             forward:
-              auth.forward === true ? defaultForward : (auth.forward ?? false),
+              forward === true
+                ? exchange
+                  ? 'access'
+                  : defaultForward
+                : forward,
           },
           headers: { ...upstream.headers, ...policy.headers },
           directives: { ...upstream.directives, ...policy.directives },
@@ -828,18 +955,18 @@ function resolveUpstreamConfig(
   };
 }
 
-function resolveUpstreamLocationConfig(
+function resolveUpstreamLocation(
   location: VisageProxyPolicy & { readonly auth: ResolvedProxyPolicy['auth'] },
 ): ResolvedProxyPolicy {
-  const { ws = false } = location;
+  const { auth, ws = false } = location;
   return {
     ...DefaultProxyPolicy,
     ...location,
     ws,
-    csrf: location.csrf ?? location.auth.enabled,
+    csrf: location.csrf ?? auth.enabled,
     headers: {
       ...DefaultProxyPolicy.headers,
-      ...(location.auth.enabled && location.auth.forward
+      ...(auth.enabled && auth.forward
         ? { Authorization: '$visage_authorization' }
         : {}),
       ...(ws

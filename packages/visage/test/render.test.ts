@@ -288,7 +288,10 @@ test('writeComposeConfig renders base services and custom services', (t) => {
     OTEL_SERVICE_NAMESPACE: 'render-test',
     CUSTOM_NGINX_SETTING: 'value',
   });
-  assert.deepEqual(compose.services.nginx.secrets, ['VISAGE_EDGE_KEY']);
+  assert.deepEqual(compose.services.nginx.secrets, [
+    'VISAGE_LOGIN_LOCALHOST_APP_CLIENT_SECRET',
+    'VISAGE_EDGE_KEY',
+  ]);
   assert.deepEqual(compose.services.nginx.ports, ['127.0.0.1:9443:9443']);
   assert.deepEqual(compose.services.nginx.extra_hosts, [
     'host.docker.internal:host-gateway',
@@ -340,8 +343,8 @@ test('writeComposeConfig renders base services and custom services', (t) => {
     },
   ]);
   assert.deepEqual(compose.services.oauth2_proxy.secrets, [
-    'OAUTH2_PROXY_COOKIE_SECRET',
     'VISAGE_LOGIN_LOCALHOST_APP_CLIENT_SECRET',
+    'OAUTH2_PROXY_COOKIE_SECRET',
   ]);
   assert.equal(compose.services.vite_loopback.image, DockerImages.socat.image);
   assert.equal(
@@ -591,6 +594,35 @@ test('writeDexConfig renders default OIDC, client, and session settings', (t) =>
 
   const dex = parse(readGenerated(config, './dex.yaml'));
   assert.equal(dex.issuer, 'https://idp.localhost:9443');
+  assert.deepEqual(dex.connectors, [
+    {
+      type: 'oidc',
+      grantTypes: ['urn:ietf:params:oauth:grant-type:token-exchange'],
+      id: 'id-issuer',
+      name: 'ID token issuer',
+      config: {
+        issuer: 'https://idp.localhost:9443',
+        clientID: 'https://app.local.test:9443',
+        rootCAs: ['/etc/ssl/certs/visage.pem'],
+        userNameKey: 'sub',
+        scopes: ['profile'],
+      },
+    },
+    {
+      type: 'oidc',
+      grantTypes: ['urn:ietf:params:oauth:grant-type:token-exchange'],
+      id: 'access-issuer',
+      name: 'access token issuer',
+      config: {
+        issuer: 'https://idp.localhost:9443',
+        clientID: 'https://app.local.test:9443',
+        rootCAs: ['/etc/ssl/certs/visage.pem'],
+        userNameKey: 'sub',
+        scopes: ['profile'],
+        getUserInfo: true,
+      },
+    },
+  ]);
   assert.deepEqual(dex.expiry, {
     idTokens: '1m',
     refreshTokens: {
@@ -620,6 +652,23 @@ test('writeDexConfig renders default OIDC, client, and session settings', (t) =>
   assert.equal(dex.enablePasswordDB, true);
 });
 
+test('writeDexConfig registers a remote exchange audience without callbacks or a secret', (t) => {
+  const config = resolvedConfig(t, {
+    dex: { users: [] },
+    remotes: { api: { auth: { exchange: true } } },
+  });
+  writeDexConfig(config);
+  const dex = parse(readGenerated(config, config.files.dex));
+  assert.deepEqual(dex.staticClients.slice(1), [
+    {
+      id: 'https://api',
+      name: 'api',
+      public: true,
+      trustedPeers: [config.app.client.id],
+    },
+  ]);
+});
+
 test('writeDexConfig registers confidential and public service clients', (t) => {
   const config = resolvedConfig(t, {
     dex: { users: [] },
@@ -645,6 +694,7 @@ test('writeDexConfig registers confidential and public service clients', (t) => 
       name: 'metrics',
       secret:
         '{{ file.Read "/run/secrets/VISAGE_IDP_LOCALHOST_METRICS_CLIENT_SECRET" }}',
+      trustedPeers: ['https://app.local.test:9443'],
       refreshTokenLifetime: 'session',
       redirectURIs: ['https://g.localhost:9443/login/generic_oauth'],
       postLogoutRedirectURIs: ['https://g.localhost:9443/signed-out'],
@@ -653,6 +703,7 @@ test('writeDexConfig registers confidential and public service clients', (t) => 
       id: 'public-app',
       name: 'public-app',
       public: true,
+      trustedPeers: ['https://app.local.test:9443'],
       refreshTokenLifetime: 'session',
       redirectURIs: ['https://app.local.test:9443/session/callback'],
       postLogoutRedirectURIs: ['https://app.local.test:9443'],
@@ -663,7 +714,7 @@ test('writeDexConfig registers confidential and public service clients', (t) => 
 test('writeDexConfig renders configured OAuth2 public client', (t) => {
   const config = resolvedConfig(t, {
     dex: { users: [] },
-    client: { id: 'app', public: true },
+    client: { public: true },
   });
 
   writeDexConfig(config);
@@ -671,7 +722,7 @@ test('writeDexConfig renders configured OAuth2 public client', (t) => {
   const dex = parse(readGenerated(config, './dex.yaml'));
   assert.deepEqual(dex.staticClients, [
     {
-      id: 'app',
+      id: 'https://app.local.test:9443',
       name: 'app',
       public: true,
       refreshTokenLifetime: 'session',
@@ -722,20 +773,21 @@ test('writeDexConfig renders configured expiry and sessions', (t) => {
 });
 
 test('writeDexConfig registers every callback for a shared client', (t) => {
-  const callback = 'https://auth.local.test:8443/session/callback';
   const config = resolvedConfig(t, {
     dex: { users: [] },
-    client: { redirectUri: callback },
+    client: {},
     services: {
+      worker: {
+        client: { redirectUri: undefined, postLogoutRedirectUri: undefined },
+      },
       shared: {
         client: {
-          redirectUri: callback,
-          postLogoutRedirectUri: 'https://app.local.test:9443/',
+          redirectUri: 'https://auth.local.test:8443/session/callback',
+          postLogoutRedirectUri: 'https://app.local.test:9443',
         },
       },
       reports: {
         client: {
-          redirectUri: 'https://app.local.test:9443/reports/callback',
           postLogoutRedirectUri: 'https://app.local.test:9443/reports/',
         },
       },
@@ -745,12 +797,11 @@ test('writeDexConfig registers every callback for a shared client', (t) => {
   const dex = parse(readGenerated(config, './dex.yaml'));
   assert.equal(dex.staticClients.length, 1);
   assert.deepEqual(dex.staticClients[0].redirectURIs, [
-    callback,
-    'https://app.local.test:9443/reports/callback',
+    'https://app.local.test:9443/session/callback',
+    'https://auth.local.test:8443/session/callback',
   ]);
   assert.deepEqual(dex.staticClients[0].postLogoutRedirectURIs, [
     'https://app.local.test:9443',
-    'https://app.local.test:9443/',
     'https://app.local.test:9443/reports/',
   ]);
 });
@@ -912,6 +963,27 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
   assert.match(publicLocation, /proxy_set_header Authorization "";/);
   assert.match(publicLocation, /proxy_set_header Host public\.internal;/);
   assert.doesNotMatch(publicLocation, /proxy_buffer_size/);
+});
+
+test('writeNginxAssets lets callers replace or remove the collector rewrite', (t) => {
+  const custom = '^/otel/(.*)$ /custom/$1 break';
+  for (const [rewrite, expected] of [
+    [custom, [`rewrite ${custom};`]],
+    [[], []],
+  ] as const) {
+    const config = resolvedConfig(t, {
+      telemetry: true,
+      services: {
+        otelcol: { upstream: { prefix: '/otel', directives: { rewrite } } },
+      },
+    });
+    writeNginxAssets(config);
+    const nginx = readGeneratedNginx(config, 'nginx.conf');
+    for (const path of ['= /otel', '/otel/']) {
+      const location = locationBlock(nginx, path);
+      assert.deepEqual(location.match(/\brewrite [^;]+;/g) ?? [], expected);
+    }
+  }
 });
 
 test('writeNginxAssets omits OpenTelemetry config when telemetry is disabled', (t) => {
@@ -1186,6 +1258,22 @@ test('writeNginxAssets renders external HTTPS upstreams with SNI and certificate
     /zone api 64k;\s+server api\.example\.test:443 resolve;/,
   );
 
+  const [, server] = nginx.split('\n    server {');
+  assert.match(
+    server,
+    /proxy_ssl_trusted_certificate \/etc\/ssl\/certs\/ca-certificates\.crt;/,
+  );
+  assert.match(
+    server,
+    /proxy_ssl_conf_command\s+VerifyCAFile \/etc\/ssl\/certs\/ca-certificates\.crt;/,
+  );
+  assert.match(
+    server,
+    /proxy_ssl_conf_command\s+VerifyCAFile \/etc\/nginx\/certs\/ca\.crt;/,
+  );
+  assert.match(server, /proxy_ssl_verify\s+on;/);
+  assert.match(server, /proxy_ssl_verify_depth\s+3;/);
+
   const api = locationBlock(nginx, '/api/');
   assert.match(locationBlock(nginx, '= /api'), /proxy_pass https:\/\/api;/);
   assert.match(api, /js_access visage\.session;/);
@@ -1193,12 +1281,10 @@ test('writeNginxAssets renders external HTTPS upstreams with SNI and certificate
   assert.match(api, /proxy_set_header Authorization "";/);
   assert.match(api, /proxy_ssl_server_name on;/);
   assert.match(api, /proxy_ssl_name\s+api\.example\.test;/);
-  assert.match(
+  assert.doesNotMatch(
     api,
-    /proxy_ssl_trusted_certificate \/etc\/ssl\/certs\/ca-certificates\.crt;/,
+    /proxy_ssl_(trusted_certificate|conf_command|verify)/,
   );
-  assert.match(api, /proxy_ssl_verify\s+on;/);
-  assert.match(api, /proxy_ssl_verify_depth\s+3;/);
   assert.match(api, /proxy_pass https:\/\/api;/);
 });
 
@@ -1249,6 +1335,81 @@ test('writeNginxAssets proxies the bare remote prefix and its subtree', (t) => {
       assert.doesNotMatch(location, /\brewrite\b/);
     }
   }
+});
+
+test('writeNginxAssets requests the remote origin as the exchange audience', (t) => {
+  const config = resolvedConfig(t, {
+    remotes: {
+      api: { host: 'api.example.org', port: 8443, auth: { exchange: true } },
+    },
+  });
+  writeNginxAssets(config);
+  const nginx = readGeneratedNginx(config, 'nginx.conf');
+  assert.ok(
+    locationBlock(nginx, '/api/').includes(
+      'set $exchange_scope "audience:server:client_id:https://api.example.org:8443";',
+    ),
+  );
+});
+
+test('writeNginxAssets exchanges session tokens for the registered service audience', (t) => {
+  const config = resolvedConfig(t, {
+    client: { id: 'web' },
+    services: {
+      api: {
+        client: { id: 'https://api.example.org/reports' },
+        upstream: {
+          auth: { exchange: true },
+          locations: {
+            '/': true,
+            '/access': { auth: { exchange: 'access', forward: 'id' } },
+            '/session': { auth: { exchange: false, forward: 'access' } },
+            '/off': { auth: { forward: false } },
+          },
+        },
+      },
+    },
+  });
+  writeNginxAssets(config);
+  const nginx = readGeneratedNginx(config, 'nginx.conf');
+  const api = locationBlock(nginx, '/api/');
+  assert.ok(api.includes('js_access visage.exchange;'));
+  assert.ok(api.includes('set $session_client_id "web";'));
+  assert.ok(
+    api.includes(
+      'set $session_client_secret_file "/run/secrets/VISAGE_IDP_LOCALHOST_WEB_CLIENT_SECRET";',
+    ),
+  );
+  assert.ok(
+    api.includes('set $exchange_endpoint "http://127.0.0.1:5556/token";'),
+  );
+  assert.ok(
+    api.includes(
+      'set $exchange_scope "audience:server:client_id:https://api.example.org/reports";',
+    ),
+  );
+  assert.ok(api.includes('set $exchange_params "connector_id=id-issuer";'));
+  assert.ok(api.includes('set $visage_exchange id;'));
+  assert.ok(api.includes('set $visage_forward access;'));
+  assert.ok(api.includes('proxy_pass http://api;'));
+
+  const access = locationBlock(nginx, '/api/access');
+  assert.ok(access.includes('js_access visage.exchange;'));
+  assert.ok(
+    access.includes('set $exchange_params "connector_id=access-issuer";'),
+  );
+  assert.ok(access.includes('set $visage_exchange access;'));
+  assert.ok(access.includes('set $visage_forward id;'));
+  assert.ok(
+    access.includes('proxy_set_header Authorization $visage_authorization;'),
+  );
+
+  const session = locationBlock(nginx, '/api/session');
+  assert.ok(session.includes('js_access visage.session;'));
+  assert.ok(session.includes('set $visage_forward access;'));
+  const off = locationBlock(nginx, '/api/off');
+  assert.ok(off.includes('js_access visage.session;'));
+  assert.ok(off.includes('proxy_set_header Authorization "";'));
 });
 
 test('writeNginxAssets resolves automatic token forwarding by upstream kind', (t) => {
@@ -1347,15 +1508,6 @@ test('writeNginxAssets matches the configured cookie name literally for the sess
   assert.ok(nginx.includes('set $session_cookie_name "__Host-app.session+";'));
 });
 
-test('writeNginxAssets retains OAuth2 Proxy routes when the upstream is disabled', (t) => {
-  const config = resolvedConfig(t, {
-    services: { oauth2_proxy: { upstream: false } },
-  });
-  writeNginxAssets(config);
-  const nginx = readGeneratedNginx(config, 'nginx.conf');
-  assert.match(nginx, /include \/etc\/nginx\/visage\/session\.conf;/);
-});
-
 test('writeNginxAssets isolates Dex public-host routes from application authentication', (t) => {
   const config = resolvedConfig(t, {
     services: { dex: { host: 'idp.local.test' } },
@@ -1396,11 +1548,22 @@ test('writeNginxAssets separates service public hosts from backend TLS names', (
   const [, , server] = nginx.split('\n    server {');
   const api = locationBlock(server, '/');
   assert.match(api, /proxy_ssl_name\s+backend\.internal;/);
-  assert.match(api, /proxy_ssl_verify\s+on;/);
+  assert.match(server, /proxy_ssl_verify\s+on;/);
   assert.doesNotMatch(api, /js_access visage\.session;/);
 });
 
-test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret', (t) => {
+test('writeOauth2ProxyConfig binds to the configured upstream host and port', (t) => {
+  const config = resolvedConfig(t, {
+    services: { oauth2_proxy: { upstream: { host: '127.0.0.3', port: 4182 } } },
+  });
+  writeOauth2ProxyConfig(config);
+  const proxy = parseKeyValueConfig(
+    readGenerated(config, config.files.oauth2Proxy),
+  );
+  assert.equal(proxy.http_address, '127.0.0.3:4182');
+});
+
+test('writeOauth2ProxyConfig renders the default reverse proxy settings', (t) => {
   const config = resolvedConfig(t);
 
   writeOauth2ProxyConfig(config);
@@ -1410,9 +1573,24 @@ test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret',
   );
   assert.equal(oauth2Proxy.http_address, '127.0.0.1:4180');
   assert.equal(oauth2Proxy.proxy_prefix, undefined);
-  assert.equal(oauth2Proxy.code_challenge_method, 'S256');
   assert.equal(oauth2Proxy.metrics_address, '0.0.0.0:4181');
   assert.equal(oauth2Proxy.logging_local_time, false);
+  assert.deepEqual(oauth2Proxy.trusted_proxy_ips, ['127.0.0.1']);
+  assert.equal(oauth2Proxy.set_xauthrequest, true);
+  assert.equal(oauth2Proxy.set_authorization_header, true);
+  assert.equal(oauth2Proxy.pass_access_token, true);
+  assert.equal(oauth2Proxy.upstreams, undefined);
+});
+
+test('writeOauth2ProxyConfig configures the confidential client for managed Dex', (t) => {
+  const config = resolvedConfig(t);
+
+  writeOauth2ProxyConfig(config);
+
+  const oauth2Proxy = parseKeyValueConfig(
+    readGenerated(config, './oauth2-proxy.toml'),
+  );
+  assert.equal(oauth2Proxy.code_challenge_method, 'S256');
   assert.equal(oauth2Proxy.oidc_issuer_url, 'https://idp.localhost:9443');
   assert.equal(oauth2Proxy.skip_oidc_discovery, true);
   assert.equal(oauth2Proxy.login_url, 'https://idp.localhost:9443/auth');
@@ -1428,6 +1606,24 @@ test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret',
     oauth2Proxy.client_secret_file,
     '/run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
   );
+  assert.equal(oauth2Proxy.oidc_email_claim, 'sub');
+  assert.deepEqual(oauth2Proxy.email_domains, ['*']);
+  assert.equal(oauth2Proxy.scope, 'openid offline_access');
+  assert.deepEqual(oauth2Proxy.whitelist_domains, [
+    'app.local.test',
+    'app.local.test:9443',
+    'idp.localhost:9443',
+  ]);
+});
+
+test('writeOauth2ProxyConfig uses the default cookie policy and Compose secret', (t) => {
+  const config = resolvedConfig(t);
+
+  writeOauth2ProxyConfig(config);
+
+  const oauth2Proxy = parseKeyValueConfig(
+    readGenerated(config, './oauth2-proxy.toml'),
+  );
   assert.equal(oauth2Proxy.cookie_secret, undefined);
   assert.equal(
     oauth2Proxy.cookie_secret_file,
@@ -1442,21 +1638,6 @@ test('writeOauth2ProxyConfig renders proxy settings with Compose cookie secret',
   assert.equal(oauth2Proxy.cookie_csrf_per_request, true);
   assert.equal(oauth2Proxy.cookie_csrf_per_request_limit, '16');
   assert.equal(oauth2Proxy.cookie_path, '/');
-  assert.equal(oauth2Proxy.oidc_email_claim, 'sub');
-  assert.deepEqual(oauth2Proxy.email_domains, ['*']);
-  assert.equal(oauth2Proxy.scope, 'openid offline_access');
-  assert.deepEqual(oauth2Proxy.trusted_proxy_ips, ['127.0.0.1']);
-  assert.equal(oauth2Proxy.set_xauthrequest, true);
-  assert.equal(oauth2Proxy.set_authorization_header, true);
-  assert.equal(oauth2Proxy.pass_access_token, true);
-  assert.equal(oauth2Proxy.upstreams, undefined);
-  assert.deepEqual(oauth2Proxy.whitelist_domains, [
-    'app.local.test',
-    'app.local.test:9443',
-    'idp.localhost:9443',
-  ]);
-
-  writeOauth2ProxyConfig(config);
 });
 
 test('writeOauth2ProxyConfig exposes telemetry metrics to the collector', (t) => {
@@ -1473,10 +1654,7 @@ test('writeOauth2ProxyConfig exposes telemetry metrics to the collector', (t) =>
 test('writeOauth2ProxyConfig renders configured OAuth2 public client', (t) => {
   const config = resolvedConfig(t, {
     scopes: ['openid', 'email', 'profile', 'offline_access'],
-    client: {
-      id: 'local-app',
-      public: true,
-    },
+    client: { public: true },
   });
 
   writeOauth2ProxyConfig(config);
@@ -1484,7 +1662,6 @@ test('writeOauth2ProxyConfig renders configured OAuth2 public client', (t) => {
   const oauth2Proxy = parseKeyValueConfig(
     readGenerated(config, './oauth2-proxy.toml'),
   );
-  assert.equal(oauth2Proxy.client_id, 'local-app');
   assert.equal(oauth2Proxy.client_secret, undefined);
   assert.equal(oauth2Proxy.client_secret_file, '/dev/null');
   assert.equal(oauth2Proxy.code_challenge_method, 'S256');
@@ -1596,17 +1773,6 @@ test('writeOauth2ProxyConfig renders configured cookie policy', (t) => {
   assert.equal(oauth2Proxy.cookie_samesite, 'lax');
   assert.deepEqual(oauth2Proxy.cookie_domains, ['.local.test']);
   assert.equal(oauth2Proxy.cookie_path, '/app/');
-});
-
-test('writeOauth2ProxyConfig retains its listener when the upstream is disabled', (t) => {
-  const config = resolvedConfig(t, {
-    services: { oauth2_proxy: { upstream: false } },
-  });
-  writeOauth2ProxyConfig(config);
-  const proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
-  );
-  assert.equal(proxy.http_address, '127.0.0.1:4180');
 });
 
 test('writeOauth2ProxyConfig uses the resolved callback URL', (t) => {

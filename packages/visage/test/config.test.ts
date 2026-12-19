@@ -1293,6 +1293,21 @@ test('resolveConfig preserves generated client secrets across repeated resolutio
   assert.deepEqual(second.services.api.client, first.services.api.client);
 });
 
+test('resolved options preserve the full configuration across a JSON round trip', (t) => {
+  const options = resolveOptions({
+    dir: tempCache(t),
+    telemetry: true,
+    services: { api: { client: {}, upstream: { port: 8080 } } },
+    remotes: { docs: { host: 'docs.example.com' } },
+  });
+  const restored = JSON.parse(JSON.stringify(options));
+  assert.deepEqual(restored, options);
+  assert.deepEqual(
+    resolveConfig({ ...restored, appPort: 6173 }),
+    resolveConfig({ ...options, appPort: 6173 }),
+  );
+});
+
 test('resolveOptions normalizes telemetry booleans and options', () => {
   for (const [telemetry, expected] of [
     [undefined, false],

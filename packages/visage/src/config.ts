@@ -525,7 +525,7 @@ function resolveOTelCollectorService(options: VisageOptions, fluentd: string) {
   const upstream = typeof otelcol.upstream === 'object' ? otelcol.upstream : {};
   const prefix = (
     upstream.prefix ?? BaseServiceOTelCollector.upstream.prefix
-  ).replace(/\/+$/, '');
+  ).replace(/(?<!\/)\/+$/, '');
   const pattern = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return {
     ...BaseServiceOTelCollector,
@@ -590,9 +590,11 @@ function resolveClients(
   readonly secrets: ResolvedVisageOptions['secrets'];
   readonly clients: Record<string, ResolvedClient>;
 } {
-  const registrations: Record<string, Record<string, ResolvedClient>> = {
-    [app.issuer]: Object.create(null),
-  };
+  const registrations: Record<
+    string,
+    Record<string, ResolvedClient>
+  > = Object.create(null);
+  registrations[app.issuer] = Object.create(null);
   registrations[app.issuer][app.id] = app;
   const clients: Record<string, ResolvedClient> = Object.create(null);
   for (const [name, service] of Object.entries(services)) {
@@ -907,7 +909,7 @@ function resolveUpstream(
   defaultForward: 'id' | 'access',
 ): ResolvedUpstream {
   const { locations = { '/': true } } = upstream;
-  const prefix = upstream.prefix?.replace(/\/+$/, '') ?? `/${name}`;
+  const prefix = upstream.prefix?.replace(/(?<!\/)\/+$/, '') ?? `/${name}`;
   const scheme = upstream.scheme ?? 'http';
   const host = upstream.host ?? name;
   return {

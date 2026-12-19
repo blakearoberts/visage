@@ -20,25 +20,25 @@ export async function exchange(ctx: Context, next: () => Promise<void>) {
       : variables.visage_exchange === 'access'
         ? credential.access_token
         : undefined;
-  if (
-    !clientId ||
-    !subject ||
-    !variables.exchange_endpoint ||
-    !variables.session_client_secret_file
-  ) {
+  if (!clientId || !subject || !variables.exchange_endpoint) {
     throw new Error('Missing token exchange configuration');
   }
 
-  const secret = clientSecretFromFile(variables.session_client_secret_file);
-  const credentials = `${encodeURIComponent(clientId)}:${encodeURIComponent(secret)}`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+  if (variables.session_client_secret_file) {
+    const secret = clientSecretFromFile(variables.session_client_secret_file);
+    const credentials = `${encodeURIComponent(clientId)}:${encodeURIComponent(secret)}`;
+    headers.Authorization =
+      'Basic ' + Buffer.from(credentials).toString('base64');
+  }
   const response = await ngx.fetch(variables.exchange_endpoint, {
     method: 'POST',
-    headers: {
-      Authorization: 'Basic ' + Buffer.from(credentials).toString('base64'),
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
+    headers,
     body: querystring.stringify({
       ...querystring.parse(variables.exchange_params ?? ''),
+      ...(!variables.session_client_secret_file && { client_id: clientId }),
       grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
       requested_token_type: `urn:ietf:params:oauth:token-type:${variables.visage_forward}_token`,
       ...(variables.exchange_scope && { scope: variables.exchange_scope }),

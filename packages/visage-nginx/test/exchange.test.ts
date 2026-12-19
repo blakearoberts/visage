@@ -67,6 +67,26 @@ describe('exchange', () => {
     assert.equal(request.credential?.access_token, 'issued-access');
   });
 
+  test('identifies a public client without sending credentials', async (t) => {
+    const variables = Variables({ session_client_secret_file: undefined });
+    const fetch = async (
+      _url: string,
+      options: { body: string; headers: Record<string, string> },
+    ) => {
+      const body = new URLSearchParams(options.body);
+      assert.equal(body.get('client_id'), variables.session_client_id);
+      assert.equal(body.has('client_secret'), false);
+      assert.equal(options.headers.Authorization, undefined);
+      return { status: 200, json: async () => ({ access_token: 'issued' }) };
+    };
+    t.mock.method(ngx, 'fetch', fetch);
+    const request = TestRequestContext({ variables });
+
+    await exchange(request, async () => {});
+
+    assert.equal(request.credential?.access_token, 'issued');
+  });
+
   test('exchanges access token for id token', async (t) => {
     const request = TestRequestContext({
       variables: Variables({ visage_exchange: 'access', visage_forward: 'id' }),

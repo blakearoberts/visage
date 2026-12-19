@@ -306,7 +306,8 @@ const DefaultProxyPolicy = {
 } as const satisfies ResolvedProxyPolicy;
 
 export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
-  const { host = 'localhost', port = 9001 } = options;
+  const host = options.host?.toLowerCase() ?? 'localhost';
+  const { port = 9001 } = options;
   const telemetry = options.telemetry === true ? {} : options.telemetry;
   const fluentd = telemetry
     ? (telemetry.fluentd ?? '127.0.0.1:24224')
@@ -325,7 +326,11 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
         ...BaseServiceViteLoopback,
         ...options.services?.vite_loopback,
       },
-    }).map(([name, { upstream: override, ...service }]) => {
+    }).map(([name, input]) => {
+      const { upstream: override, ...service } = {
+        ...input,
+        ...(input.host && { host: input.host.toLowerCase() }),
+      };
       if (override === false) return [name, service] as const;
       const upstream = typeof override === 'object' ? override : {};
       const resolved = resolveUpstream(
@@ -335,7 +340,7 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
           ...(service.host !== undefined && { prefix: upstream.prefix ?? '' }),
           auth: {
             ...upstream.auth,
-            enabled: upstream.auth?.enabled ?? service.host === undefined,
+            enabled: upstream.auth?.enabled ?? (service.host ?? host) === host,
           },
         },
         'id',
@@ -346,11 +351,12 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
           ({ auth }) => auth.enabled && auth.exchange && auth.forward,
         )
       ) {
-        const { scheme, host, port } = resolved;
         service.client = {
           id:
-            service.host === undefined
-              ? new URL(`${scheme}://${host}:${port}`).origin
+            (service.host ?? host) === host
+              ? new URL(
+                  `${resolved.scheme}://${resolved.host}:${resolved.port}`,
+                ).origin
               : undefined,
           public: true,
           redirectUri: undefined,
@@ -591,9 +597,10 @@ function resolveAppClient(
   }: VisageOIDCClient | undefined = {},
   dexHost?: string,
 ): ResolvedClient {
-  const origin = `https://${host}:${port}`;
+  const origin = new URL(`https://${host}:${port}`).origin;
   const issuer =
-    client?.issuer ?? `https://${dexHost ?? BaseServiceDex.host}:${port}`;
+    client?.issuer ??
+    new URL(`https://${dexHost ?? BaseServiceDex.host}:${port}`).origin;
   const id = client.id ?? origin;
   return {
     end_session_endpoint: issuer.replace(/(?<!\/)\/+$/, '') + '/logout',
@@ -628,11 +635,12 @@ function resolveClients(
   const clients: Record<string, ResolvedClient> = Object.create(null);
   for (const [name, service] of Object.entries(services)) {
     if (!service.client) continue;
-    const origin = `https://${service.host ?? host}:${port}`;
+    const hostname = service.host ?? host;
+    const origin = new URL(`https://${hostname}:${port}`).origin;
     const issuer = service.client.issuer ?? app.issuer;
     const id =
       service.client.id ??
-      (service.host === undefined && issuer === app.issuer ? app.id : origin);
+      (hostname === host && issuer === app.issuer ? app.id : origin);
     const { redirectUri, postLogoutRedirectUri, ...client } = {
       redirectUri: `${origin}/session/callback`,
       postLogoutRedirectUri: origin,
@@ -719,6 +727,7 @@ export function resolveConfig(
   const packageName = resolvePackage(options.dir);
   const services = resolveServicesConfig(options, packageName);
   const dex = resolveDexConfig(options, services.dex?.upstream);
+  const dexOrigin = dex && new URL(`http://${dex.web.http}`).origin;
   const app = {
     host: options.host,
     port: options.port,
@@ -726,8 +735,8 @@ export function resolveConfig(
       ...options.client,
       ...(dex && {
         authorization: options.client.authorization ?? dex.issuer + '/auth',
-        token: options.client.token ?? `http://${dex.web.http}/token`,
-        jwks: options.client.jwks ?? `http://${dex.web.http}/keys`,
+        token: options.client.token ?? `${dexOrigin}/token`,
+        jwks: options.client.jwks ?? `${dexOrigin}/keys`,
       }),
     },
     cookie: options.cookie,

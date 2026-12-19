@@ -15,8 +15,10 @@ flowchart LR
   Whoami
 
   Browser --> NGINX
-  NGINX --> Oauth2-Proxy
-  Oauth2-Proxy --> Dex
-  NGINX --> Vite
-  NGINX --> Whoami
+  NGINX -->|/session| Oauth2-Proxy
+  Oauth2-Proxy -->|"/token (OIDC)"| Dex
+  NGINX -->|/| Vite
+  NGINX -->|/whoami/| Whoami
+  NGINX -->|"/token (exchange)"| Dex
+  NGINX -->|/userinfo| Dex
 ```

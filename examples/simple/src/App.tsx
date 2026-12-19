@@ -44,6 +44,8 @@ const IdentityPre: React.FC<{
 
 export function App() {
   const rows = useWhoami();
+  const { data: session } = useSWR('/session/userinfo');
+  const { data: exchange } = useSWR('/exchange/userinfo');
 
   function signOut() {
     window.location.assign('/session/logout');
@@ -59,8 +61,31 @@ export function App() {
       </div>
 
       <h2>/whoami/</h2>
-      <button onClick={() => void mutate('/whoami/')}>Revalidate</button>
+      <button
+        aria-label='Revalidate /whoami/'
+        onClick={() => void mutate('/whoami/')}
+      >
+        Revalidate
+      </button>
       <IdentityPre rows={rows} />
+
+      <h2>/session/userinfo</h2>
+      <button
+        aria-label='Revalidate /session/userinfo'
+        onClick={() => void mutate('/session/userinfo')}
+      >
+        Revalidate
+      </button>
+      <pre>{JSON.stringify(session, null, 2)}</pre>
+
+      <h2>/exchange/userinfo</h2>
+      <button
+        aria-label='Revalidate /exchange/userinfo'
+        onClick={() => void mutate('/exchange/userinfo')}
+      >
+        Revalidate
+      </button>
+      <pre>{JSON.stringify(exchange, null, 2)}</pre>
     </main>
   );
 }

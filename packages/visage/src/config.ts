@@ -61,7 +61,7 @@ type ResolvedVisageOptions = {
       readonly client?: ResolvedClient;
     };
   };
-  readonly remotes: { readonly [name: string]: VisageUpstream };
+  readonly remotes: { readonly [name: string]: ResolvedUpstream };
 };
 
 type ResolvedDexConfig = {
@@ -74,6 +74,7 @@ type ResolvedDexConfig = {
     readonly name: string;
     readonly public?: true;
     readonly secret?: string;
+    readonly trustedPeers?: readonly string[];
     readonly refreshTokenLifetime?: 'session';
     readonly postLogoutRedirectURIs?: readonly string[];
     readonly redirectURIs?: readonly string[];
@@ -88,6 +89,7 @@ type ResolvedProxyPolicy = {
   readonly ws: boolean;
   readonly auth: {
     readonly enabled: boolean;
+    readonly exchange: false | 'id' | 'access';
     readonly forward: false | 'id' | 'access';
   };
   readonly csrf: boolean;
@@ -96,6 +98,7 @@ type ResolvedProxyPolicy = {
 };
 
 type ResolvedUpstream = {
+  readonly client?: ResolvedClient;
   readonly scheme: 'http' | 'https';
   readonly host: string;
   readonly port: number;
@@ -276,7 +279,7 @@ const BaseServiceViteLoopback = {
 } as const satisfies VisageService;
 
 const DefaultProxyPolicy = {
-  auth: { enabled: true, forward: false },
+  auth: { enabled: true, exchange: false, forward: false },
   csrf: true,
   ws: false,
   headers: {
@@ -347,14 +350,47 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
     options.client,
     services.dex?.host,
   );
-  const { secrets, clients } = resolveServiceClients(
+  const issuer = new URL(client.issuer);
+  const remotes = Object.fromEntries(
+    Object.entries<VisageUpstream>({
+      ...options.remotes,
+      ...(!dex && {
+        idp: {
+          scheme: issuer.protocol === 'https:' ? 'https' : 'http',
+          host: issuer.hostname,
+          port: Number(issuer.port) || undefined,
+          locations: false,
+          ...options.remotes?.idp,
+        },
+      }),
+    }).map(([name, upstream]) => [
+      name,
+      resolveUpstream(
+        name,
+        {
+          ...upstream,
+          scheme: upstream.scheme ?? 'https',
+          headers: { Host: upstream.host ?? name, ...upstream.headers },
+        },
+        'access',
+      ),
+    ]),
+  );
+
+  for (const name of Object.keys(remotes)) {
+    if (Object.hasOwn(services, name)) {
+      throw new Error('Remote and service names must be distinct');
+    }
+  }
+
+  const { secrets, clients } = resolveClients(
     host,
     port,
     client,
     services,
+    remotes,
   );
 
-  const issuer = new URL(client.issuer);
   return {
     dir: resolve(options.dir ?? process.cwd()),
     host,
@@ -384,18 +420,12 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
         ] as const;
       }),
     ),
-    remotes: {
-      ...options.remotes,
-      ...(!dex && {
-        idp: {
-          scheme: issuer.protocol === 'https:' ? 'https' : 'http',
-          host: issuer.hostname,
-          port: Number(issuer.port) || undefined,
-          locations: false,
-          ...options.remotes?.idp,
-        },
-      }),
-    },
+    remotes: Object.fromEntries(
+      Object.entries(remotes).map(([name, upstream]) => [
+        name,
+        clients[name] ? { ...upstream, client: clients[name] } : upstream,
+      ]),
+    ),
     ...(dex && { dex }),
   };
 }
@@ -550,11 +580,12 @@ function resolveAppClient(
   };
 }
 
-function resolveServiceClients(
+function resolveClients(
   host: string,
   port: number,
   app: ResolvedClient,
   services: { readonly [name: string]: VisageService },
+  remotes: { readonly [name: string]: ResolvedUpstream },
 ): {
   readonly secrets: ResolvedVisageOptions['secrets'];
   readonly clients: Record<string, ResolvedClient>;
@@ -603,6 +634,22 @@ function resolveServiceClients(
       shared.postLogoutRedirectUris.push(postLogoutRedirectUri);
     }
   }
+  for (const [name, remote] of Object.entries(remotes)) {
+    const { scheme, host, port, locations } = remote;
+    const exchange = Object.values(locations).some(
+      ({ auth }) => auth.enabled && auth.exchange && auth.forward,
+    );
+    if (!exchange) continue;
+    const id = new URL(`${scheme}://${host}:${port}`).origin;
+    clients[name] = registrations[app.issuer][id] ??= {
+      id,
+      name,
+      issuer: app.issuer,
+      public: true,
+      redirectUris: [],
+      postLogoutRedirectUris: [],
+    };
+  }
   const secrets: Record<string, string> = {};
   for (const client of Object.values(registrations).flatMap(Object.values)) {
     if (client.public) continue;
@@ -641,11 +688,6 @@ export function resolveConfig(
   const packageName = resolvePackage(options.dir);
   const services = resolveServicesConfig(options, packageName);
   const dex = resolveDexConfig(options, services.dex?.upstream);
-  for (const name of Object.keys(options.remotes)) {
-    if (Object.hasOwn(services, name)) {
-      throw new Error('Remote and service names must be distinct');
-    }
-  }
   const app = {
     host: options.host,
     port: options.port,
@@ -696,20 +738,7 @@ export function resolveConfig(
     app,
     dex,
     services,
-    remotes: Object.fromEntries(
-      Object.entries(options.remotes).map(([name, upstream]) => [
-        name,
-        resolveUpstream(
-          name,
-          {
-            ...upstream,
-            scheme: upstream.scheme ?? 'https',
-            headers: { Host: upstream.host ?? name, ...upstream.headers },
-          },
-          'access',
-        ),
-      ]),
-    ),
+    remotes: options.remotes,
   };
 }
 
@@ -730,10 +759,11 @@ function resolveDexConfig(
     staticClients: Object.values(
       Object.fromEntries([
         [options.client.id, options.client],
-        ...Object.values(options.services).flatMap(({ client }) =>
-          client?.issuer === options.client.issuer
-            ? [[client.id, client] as const]
-            : [],
+        ...Object.values({ ...options.services, ...options.remotes }).flatMap(
+          ({ client }) =>
+            client?.issuer === options.client.issuer
+              ? [[client.id, client] as const]
+              : [],
         ),
       ]),
     ).map((client) => ({
@@ -744,6 +774,9 @@ function resolveDexConfig(
         : {
             secret: `{{ file.Read "/run/secrets/${clientSecretName(client)}" }}`,
           }),
+      ...(client.id !== options.client.id && {
+        trustedPeers: [options.client.id],
+      }),
       ...(client.redirectUris.length > 0 && {
         refreshTokenLifetime: 'session',
         redirectURIs: client.redirectUris,
@@ -888,15 +921,27 @@ function resolveUpstream(
       ).flatMap(([location, override]) => {
         if (override === false) return [];
         const policy = override === true ? {} : override;
-        const auth = { ...upstream.auth, ...policy.auth };
+        const {
+          enabled = true,
+          exchange = false,
+          forward = Boolean(exchange),
+        } = {
+          ...upstream.auth,
+          ...policy.auth,
+        };
         const resolved = resolveUpstreamLocation({
           ...policy,
           ws: policy.ws ?? upstream.ws,
           csrf: policy.csrf ?? upstream.csrf,
           auth: {
-            enabled: auth.enabled ?? true,
+            enabled,
+            exchange: exchange === true ? 'id' : exchange,
             forward:
-              auth.forward === true ? defaultForward : (auth.forward ?? false),
+              forward === true
+                ? exchange
+                  ? 'access'
+                  : defaultForward
+                : forward,
           },
           headers: { ...upstream.headers, ...policy.headers },
           directives: { ...upstream.directives, ...policy.directives },
@@ -913,15 +958,15 @@ function resolveUpstream(
 function resolveUpstreamLocation(
   location: VisageProxyPolicy & { readonly auth: ResolvedProxyPolicy['auth'] },
 ): ResolvedProxyPolicy {
-  const { ws = false } = location;
+  const { auth, ws = false } = location;
   return {
     ...DefaultProxyPolicy,
     ...location,
     ws,
-    csrf: location.csrf ?? location.auth.enabled,
+    csrf: location.csrf ?? auth.enabled,
     headers: {
       ...DefaultProxyPolicy.headers,
-      ...(location.auth.enabled && location.auth.forward
+      ...(auth.enabled && auth.forward
         ? { Authorization: '$visage_authorization' }
         : {}),
       ...(ws

@@ -27,6 +27,35 @@ function renderDexConfig(config: VisageConfig): string {
   const { users, ...dex } = config.dex!;
   return stringify({
     ...dex,
+    connectors: [
+      {
+        type: 'oidc',
+        grantTypes: ['urn:ietf:params:oauth:grant-type:token-exchange'],
+        id: 'id-issuer',
+        name: 'ID token issuer',
+        config: {
+          issuer: dex.issuer,
+          clientID: config.app.client.id,
+          rootCAs: ['/etc/ssl/certs/visage.pem'],
+          userNameKey: 'sub',
+          scopes: ['profile'],
+        },
+      },
+      {
+        type: 'oidc',
+        grantTypes: ['urn:ietf:params:oauth:grant-type:token-exchange'],
+        id: 'access-issuer',
+        name: 'access token issuer',
+        config: {
+          issuer: dex.issuer,
+          clientID: config.app.client.id,
+          rootCAs: ['/etc/ssl/certs/visage.pem'],
+          userNameKey: 'sub',
+          scopes: ['profile'],
+          getUserInfo: true,
+        },
+      },
+    ],
     staticPasswords: users.map(({ password, ...user }) => {
       validateDexPassword(password);
       return { ...user, hash: hashSync(password) };

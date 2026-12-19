@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Cookie, type Page } from '@playwright/test';
 
 async function login(page: Page) {
   const { user } = test.info().project.metadata;
@@ -30,44 +30,73 @@ test('login and sign out', async ({ page, context }) => {
   expect(await page.pageErrors()).toEqual([]);
 });
 
-test('popup recovery using the IdP session', async ({ page, context }) => {
-  await login(page);
-  await context.clearCookies({ name: '__Host-sess' });
+test.describe('authenticated session', () => {
+  test.describe.configure({ mode: 'default' });
 
-  await page.getByRole('button', { name: 'Revalidate' }).click();
-  const signIn = page.getByRole('button', { name: 'Sign back in' });
-  const opened = page.waitForEvent('popup');
-  await signIn.click();
-  const popup = await opened;
-  if (!popup.isClosed()) await popup.waitForEvent('close');
+  let cookies: Cookie[] | undefined;
 
-  await expect(signIn).toBeHidden();
-  const response = await page.request.get('/whoami/', { maxRedirects: 0 });
-  await expect(response).toBeOK();
-  expect(await page.pageErrors()).toEqual([]);
-});
+  test.beforeEach(async ({ page, context }) => {
+    if (!cookies) {
+      await login(page);
+      cookies = await context.cookies();
+      return;
+    }
 
-test('popup recovery using credentials', async ({ page, context }) => {
-  await login(page);
-  await context.clearCookies();
+    await context.addCookies(cookies);
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-test-id="csr-identity"]')).toContainText(
+      'Hostname',
+    );
+  });
 
-  await page.getByRole('button', { name: 'Revalidate' }).click();
-  const signIn = page.getByRole('button', { name: 'Sign back in' });
-  const opened = page.waitForEvent('popup');
-  await signIn.click();
-  const popup = await opened;
+  test('exchange a token for the remote', async ({ page, baseURL }) => {
+    const exchange = await page.request.get('/exchange/userinfo', {
+      maxRedirects: 0,
+    });
+    await expect(exchange).toBeOK();
+    const claims = await exchange.json();
+    expect(claims.aud).toContain('https://idp.localhost:9001');
+    expect(claims.azp).toBe(baseURL);
+    expect(await page.pageErrors()).toEqual([]);
+  });
 
-  const { user } = test.info().project.metadata;
-  await popup.locator('input[name="login"]').fill(user.email);
-  await popup.locator('input[name="password"]').fill(user.password);
-  const closed = popup.waitForEvent('close');
-  await popup.locator('button[type="submit"]').click();
-  await closed;
+  test('popup recovery using the IdP session', async ({ page, context }) => {
+    await context.clearCookies({ name: '__Host-sess' });
 
-  await expect(signIn).toBeHidden();
-  const response = await page.request.get('/whoami/', { maxRedirects: 0 });
-  await expect(response).toBeOK();
-  expect(await page.pageErrors()).toEqual([]);
+    await page.getByRole('button', { name: 'Revalidate /whoami/' }).click();
+    const signIn = page.getByRole('button', { name: 'Sign back in' });
+    const opened = page.waitForEvent('popup');
+    await signIn.click();
+    const popup = await opened;
+    if (!popup.isClosed()) await popup.waitForEvent('close');
+
+    await expect(signIn).toBeHidden();
+    const response = await page.request.get('/whoami/', { maxRedirects: 0 });
+    await expect(response).toBeOK();
+    expect(await page.pageErrors()).toEqual([]);
+  });
+
+  test('popup recovery using credentials', async ({ page, context }) => {
+    await context.clearCookies();
+
+    await page.getByRole('button', { name: 'Revalidate /whoami/' }).click();
+    const signIn = page.getByRole('button', { name: 'Sign back in' });
+    const opened = page.waitForEvent('popup');
+    await signIn.click();
+    const popup = await opened;
+
+    const { user } = test.info().project.metadata;
+    await popup.locator('input[name="login"]').fill(user.email);
+    await popup.locator('input[name="password"]').fill(user.password);
+    const closed = popup.waitForEvent('close');
+    await popup.locator('button[type="submit"]').click();
+    await closed;
+
+    await expect(signIn).toBeHidden();
+    const response = await page.request.get('/whoami/', { maxRedirects: 0 });
+    await expect(response).toBeOK();
+    expect(await page.pageErrors()).toEqual([]);
+  });
 });
 
 test('sign-out fetch without a session returns 401', async ({ request }) => {

@@ -518,12 +518,21 @@ export type VisageProxyPolicy = {
      */
     readonly enabled?: boolean;
     /**
-     * Token forwarding behavior for the upstream `Authorization` header. Set
-     * to `false` to omit a bearer token. Set to `true` to forward the
-     * default bearer token for the upstream kind: an OAuth access token for
-     * remotes, or an OIDC ID token for services.
+     * Session token to exchange. Set to `true` or `'id'` for the ID token,
+     * or `'access'` for the access token.
      *
-     * Use `'id'` or `'access'` to force a specific token kind.
+     * @defaultValue `false`
+     */
+    readonly exchange?: boolean | 'id' | 'access';
+    /**
+     * Token forwarding behavior for the upstream `Authorization` header.
+     *
+     * - Set to `false` to omit a bearer token from forwarded requests.
+     * - Without exchange, `true` forwards an access token to remotes or an ID
+     *   token to services.
+     * - With exchange enabled, omitting `forward` or setting it to `true`
+     *   requests and forwards an access token.
+     * - Use `'id'` or `'access'` to force a specific token kind.
      *
      * @defaultValue `false`
      */

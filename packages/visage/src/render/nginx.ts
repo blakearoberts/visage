@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { Eta } from 'eta';
 
-import type { VisageConfig } from '../config.ts';
+import { clientSecretName, type VisageConfig } from '../config.ts';
 
 const template = `
 load_module /usr/lib/nginx/modules/ngx_http_js_module.so;
@@ -33,6 +33,8 @@ http {
     # Disable IPv6 DNS lookup. Docker Desktop (com.docker.backend), doesn't
     # support IPv6 traffic translation to host loopback.
     resolver 127.0.0.11 ipv6=off;
+
+    geo $visage_dollar { default "$"; }
 
     # Configure access log format.
     log_format access_log_format escape=json
@@ -159,7 +161,25 @@ http {
 
             <%_ } %>
             <%_ if (location.auth?.enabled) { %>
+            <%_ if (location.auth.exchange && location.auth.forward) { %>
+            js_access visage.exchange;
+            set $session_client_id <%~ it.quote(it.clientId) %>;
+            <%_ if (it.clientSecretFile) { %>
+            set $session_client_secret_file <%~ it.quote(it.clientSecretFile) %>;
+            <%_ } %>
+            <%_ if (it.exchangeEndpoint) { %>
+            set $exchange_endpoint <%~ it.quote(it.exchangeEndpoint) %>;
+            <%_ } %>
+            <%_ if (location.audience) { %>
+            set $exchange_scope <%~ it.quote('audience:server:client_id:' + location.audience) %>;
+            <%_ } %>
+            <%_ if (it.dex) { %>
+            set $exchange_params "connector_id=<%~ location.auth.exchange %>-issuer";
+            <%_ } %>
+            set $visage_exchange <%~ location.auth.exchange %>;
+            <%_ } else { %>
             js_access visage.session;
+            <%_ } %>
             <%_ if (location.auth.forward) { %>
             set $visage_forward <%~ location.auth.forward %>;
             <%_ } %>
@@ -220,6 +240,14 @@ function renderNginxConfig(config: VisageConfig): string {
   ];
   return new Eta({ autoTrim: false }).renderString(template, {
     indent,
+    quote: (value: string) =>
+      JSON.stringify(value).replaceAll('$', '${visage_dollar}'),
+    clientId: config.app.client.id,
+    clientSecretFile: config.app.client.public
+      ? undefined
+      : `/run/secrets/${clientSecretName(config.app.client)}`,
+    exchangeEndpoint: config.app.client.token,
+    dex: Boolean(config.dex),
     origin,
     referer,
     telemetry: config.telemetry,
@@ -253,6 +281,7 @@ function renderNginxConfig(config: VisageConfig): string {
             path,
             target: path.replace(/^(?:\^~|~\*|[=~])\s*/, ''),
             upstream: name,
+            audience: upstream.client?.id ?? config.services[name]?.client?.id,
             proxyPass: `${upstream.scheme}://${name}`,
             ssl: upstream.scheme === 'https' ? { name: upstream.host } : false,
           })),

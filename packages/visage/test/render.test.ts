@@ -594,6 +594,35 @@ test('writeDexConfig renders default OIDC, client, and session settings', (t) =>
 
   const dex = parse(readGenerated(config, './dex.yaml'));
   assert.equal(dex.issuer, 'https://idp.localhost:9443');
+  assert.deepEqual(dex.connectors, [
+    {
+      type: 'oidc',
+      grantTypes: ['urn:ietf:params:oauth:grant-type:token-exchange'],
+      id: 'id-issuer',
+      name: 'ID token issuer',
+      config: {
+        issuer: 'https://idp.localhost:9443',
+        clientID: 'https://app.local.test:9443',
+        rootCAs: ['/etc/ssl/certs/visage.pem'],
+        userNameKey: 'sub',
+        scopes: ['profile'],
+      },
+    },
+    {
+      type: 'oidc',
+      grantTypes: ['urn:ietf:params:oauth:grant-type:token-exchange'],
+      id: 'access-issuer',
+      name: 'access token issuer',
+      config: {
+        issuer: 'https://idp.localhost:9443',
+        clientID: 'https://app.local.test:9443',
+        rootCAs: ['/etc/ssl/certs/visage.pem'],
+        userNameKey: 'sub',
+        scopes: ['profile'],
+        getUserInfo: true,
+      },
+    },
+  ]);
   assert.deepEqual(dex.expiry, {
     idTokens: '1m',
     refreshTokens: {
@@ -623,6 +652,23 @@ test('writeDexConfig renders default OIDC, client, and session settings', (t) =>
   assert.equal(dex.enablePasswordDB, true);
 });
 
+test('writeDexConfig registers a remote exchange audience without callbacks or a secret', (t) => {
+  const config = resolvedConfig(t, {
+    dex: { users: [] },
+    remotes: { api: { auth: { exchange: true } } },
+  });
+  writeDexConfig(config);
+  const dex = parse(readGenerated(config, config.files.dex));
+  assert.deepEqual(dex.staticClients.slice(1), [
+    {
+      id: 'https://api',
+      name: 'api',
+      public: true,
+      trustedPeers: [config.app.client.id],
+    },
+  ]);
+});
+
 test('writeDexConfig registers confidential and public service clients', (t) => {
   const config = resolvedConfig(t, {
     dex: { users: [] },
@@ -648,6 +694,7 @@ test('writeDexConfig registers confidential and public service clients', (t) => 
       name: 'metrics',
       secret:
         '{{ file.Read "/run/secrets/VISAGE_IDP_LOCALHOST_METRICS_CLIENT_SECRET" }}',
+      trustedPeers: ['https://app.local.test:9443'],
       refreshTokenLifetime: 'session',
       redirectURIs: ['https://g.localhost:9443/login/generic_oauth'],
       postLogoutRedirectURIs: ['https://g.localhost:9443/signed-out'],
@@ -656,6 +703,7 @@ test('writeDexConfig registers confidential and public service clients', (t) => 
       id: 'public-app',
       name: 'public-app',
       public: true,
+      trustedPeers: ['https://app.local.test:9443'],
       refreshTokenLifetime: 'session',
       redirectURIs: ['https://app.local.test:9443/session/callback'],
       postLogoutRedirectURIs: ['https://app.local.test:9443'],
@@ -1287,6 +1335,81 @@ test('writeNginxAssets proxies the bare remote prefix and its subtree', (t) => {
       assert.doesNotMatch(location, /\brewrite\b/);
     }
   }
+});
+
+test('writeNginxAssets requests the remote origin as the exchange audience', (t) => {
+  const config = resolvedConfig(t, {
+    remotes: {
+      api: { host: 'api.example.org', port: 8443, auth: { exchange: true } },
+    },
+  });
+  writeNginxAssets(config);
+  const nginx = readGeneratedNginx(config, 'nginx.conf');
+  assert.ok(
+    locationBlock(nginx, '/api/').includes(
+      'set $exchange_scope "audience:server:client_id:https://api.example.org:8443";',
+    ),
+  );
+});
+
+test('writeNginxAssets exchanges session tokens for the registered service audience', (t) => {
+  const config = resolvedConfig(t, {
+    client: { id: 'web' },
+    services: {
+      api: {
+        client: { id: 'https://api.example.org/reports' },
+        upstream: {
+          auth: { exchange: true },
+          locations: {
+            '/': true,
+            '/access': { auth: { exchange: 'access', forward: 'id' } },
+            '/session': { auth: { exchange: false, forward: 'access' } },
+            '/off': { auth: { forward: false } },
+          },
+        },
+      },
+    },
+  });
+  writeNginxAssets(config);
+  const nginx = readGeneratedNginx(config, 'nginx.conf');
+  const api = locationBlock(nginx, '/api/');
+  assert.ok(api.includes('js_access visage.exchange;'));
+  assert.ok(api.includes('set $session_client_id "web";'));
+  assert.ok(
+    api.includes(
+      'set $session_client_secret_file "/run/secrets/VISAGE_IDP_LOCALHOST_WEB_CLIENT_SECRET";',
+    ),
+  );
+  assert.ok(
+    api.includes('set $exchange_endpoint "http://127.0.0.1:5556/token";'),
+  );
+  assert.ok(
+    api.includes(
+      'set $exchange_scope "audience:server:client_id:https://api.example.org/reports";',
+    ),
+  );
+  assert.ok(api.includes('set $exchange_params "connector_id=id-issuer";'));
+  assert.ok(api.includes('set $visage_exchange id;'));
+  assert.ok(api.includes('set $visage_forward access;'));
+  assert.ok(api.includes('proxy_pass http://api;'));
+
+  const access = locationBlock(nginx, '/api/access');
+  assert.ok(access.includes('js_access visage.exchange;'));
+  assert.ok(
+    access.includes('set $exchange_params "connector_id=access-issuer";'),
+  );
+  assert.ok(access.includes('set $visage_exchange access;'));
+  assert.ok(access.includes('set $visage_forward id;'));
+  assert.ok(
+    access.includes('proxy_set_header Authorization $visage_authorization;'),
+  );
+
+  const session = locationBlock(nginx, '/api/session');
+  assert.ok(session.includes('js_access visage.session;'));
+  assert.ok(session.includes('set $visage_forward access;'));
+  const off = locationBlock(nginx, '/api/off');
+  assert.ok(off.includes('js_access visage.session;'));
+  assert.ok(off.includes('proxy_set_header Authorization "";'));
 });
 
 test('writeNginxAssets resolves automatic token forwarding by upstream kind', (t) => {

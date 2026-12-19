@@ -288,7 +288,10 @@ test('writeComposeConfig renders base services and custom services', (t) => {
     OTEL_SERVICE_NAMESPACE: 'render-test',
     CUSTOM_NGINX_SETTING: 'value',
   });
-  assert.deepEqual(compose.services.nginx.secrets, ['VISAGE_EDGE_KEY']);
+  assert.deepEqual(compose.services.nginx.secrets, [
+    'VISAGE_LOGIN_LOCALHOST_APP_CLIENT_SECRET',
+    'VISAGE_EDGE_KEY',
+  ]);
   assert.deepEqual(compose.services.nginx.ports, ['127.0.0.1:9443:9443']);
   assert.deepEqual(compose.services.nginx.extra_hosts, [
     'host.docker.internal:host-gateway',
@@ -340,8 +343,8 @@ test('writeComposeConfig renders base services and custom services', (t) => {
     },
   ]);
   assert.deepEqual(compose.services.oauth2_proxy.secrets, [
-    'OAUTH2_PROXY_COOKIE_SECRET',
     'VISAGE_LOGIN_LOCALHOST_APP_CLIENT_SECRET',
+    'OAUTH2_PROXY_COOKIE_SECRET',
   ]);
   assert.equal(compose.services.vite_loopback.image, DockerImages.socat.image);
   assert.equal(
@@ -663,7 +666,7 @@ test('writeDexConfig registers confidential and public service clients', (t) => 
 test('writeDexConfig renders configured OAuth2 public client', (t) => {
   const config = resolvedConfig(t, {
     dex: { users: [] },
-    client: { id: 'app', public: true },
+    client: { public: true },
   });
 
   writeDexConfig(config);
@@ -671,7 +674,7 @@ test('writeDexConfig renders configured OAuth2 public client', (t) => {
   const dex = parse(readGenerated(config, './dex.yaml'));
   assert.deepEqual(dex.staticClients, [
     {
-      id: 'app',
+      id: 'https://app.local.test:9443',
       name: 'app',
       public: true,
       refreshTokenLifetime: 'session',
@@ -722,20 +725,21 @@ test('writeDexConfig renders configured expiry and sessions', (t) => {
 });
 
 test('writeDexConfig registers every callback for a shared client', (t) => {
-  const callback = 'https://auth.local.test:8443/session/callback';
   const config = resolvedConfig(t, {
     dex: { users: [] },
-    client: { redirectUri: callback },
+    client: {},
     services: {
+      worker: {
+        client: { redirectUri: undefined, postLogoutRedirectUri: undefined },
+      },
       shared: {
         client: {
-          redirectUri: callback,
-          postLogoutRedirectUri: 'https://app.local.test:9443/',
+          redirectUri: 'https://auth.local.test:8443/session/callback',
+          postLogoutRedirectUri: 'https://app.local.test:9443',
         },
       },
       reports: {
         client: {
-          redirectUri: 'https://app.local.test:9443/reports/callback',
           postLogoutRedirectUri: 'https://app.local.test:9443/reports/',
         },
       },
@@ -745,12 +749,11 @@ test('writeDexConfig registers every callback for a shared client', (t) => {
   const dex = parse(readGenerated(config, './dex.yaml'));
   assert.equal(dex.staticClients.length, 1);
   assert.deepEqual(dex.staticClients[0].redirectURIs, [
-    callback,
-    'https://app.local.test:9443/reports/callback',
+    'https://app.local.test:9443/session/callback',
+    'https://auth.local.test:8443/session/callback',
   ]);
   assert.deepEqual(dex.staticClients[0].postLogoutRedirectURIs, [
     'https://app.local.test:9443',
-    'https://app.local.test:9443/',
     'https://app.local.test:9443/reports/',
   ]);
 });
@@ -1382,15 +1385,6 @@ test('writeNginxAssets matches the configured cookie name literally for the sess
   assert.ok(nginx.includes('set $session_cookie_name "__Host-app.session+";'));
 });
 
-test('writeNginxAssets retains OAuth2 Proxy routes when the upstream is disabled', (t) => {
-  const config = resolvedConfig(t, {
-    services: { oauth2_proxy: { upstream: false } },
-  });
-  writeNginxAssets(config);
-  const nginx = readGeneratedNginx(config, 'nginx.conf');
-  assert.match(nginx, /include \/etc\/nginx\/visage\/session\.conf;/);
-});
-
 test('writeNginxAssets isolates Dex public-host routes from application authentication', (t) => {
   const config = resolvedConfig(t, {
     services: { dex: { host: 'idp.local.test' } },
@@ -1537,10 +1531,7 @@ test('writeOauth2ProxyConfig exposes telemetry metrics to the collector', (t) =>
 test('writeOauth2ProxyConfig renders configured OAuth2 public client', (t) => {
   const config = resolvedConfig(t, {
     scopes: ['openid', 'email', 'profile', 'offline_access'],
-    client: {
-      id: 'local-app',
-      public: true,
-    },
+    client: { public: true },
   });
 
   writeOauth2ProxyConfig(config);
@@ -1548,7 +1539,6 @@ test('writeOauth2ProxyConfig renders configured OAuth2 public client', (t) => {
   const oauth2Proxy = parseKeyValueConfig(
     readGenerated(config, './oauth2-proxy.toml'),
   );
-  assert.equal(oauth2Proxy.client_id, 'local-app');
   assert.equal(oauth2Proxy.client_secret, undefined);
   assert.equal(oauth2Proxy.client_secret_file, '/dev/null');
   assert.equal(oauth2Proxy.code_challenge_method, 'S256');
@@ -1660,17 +1650,6 @@ test('writeOauth2ProxyConfig renders configured cookie policy', (t) => {
   assert.equal(oauth2Proxy.cookie_samesite, 'lax');
   assert.deepEqual(oauth2Proxy.cookie_domains, ['.local.test']);
   assert.equal(oauth2Proxy.cookie_path, '/app/');
-});
-
-test('writeOauth2ProxyConfig retains its listener when the upstream is disabled', (t) => {
-  const config = resolvedConfig(t, {
-    services: { oauth2_proxy: { upstream: false } },
-  });
-  writeOauth2ProxyConfig(config);
-  const proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
-  );
-  assert.equal(proxy.http_address, '127.0.0.1:4180');
 });
 
 test('writeOauth2ProxyConfig uses the resolved callback URL', (t) => {

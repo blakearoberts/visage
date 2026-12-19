@@ -1207,6 +1207,22 @@ test('writeNginxAssets renders external HTTPS upstreams with SNI and certificate
     /zone api 64k;\s+server api\.example\.test:443 resolve;/,
   );
 
+  const [, server] = nginx.split('\n    server {');
+  assert.match(
+    server,
+    /proxy_ssl_trusted_certificate \/etc\/ssl\/certs\/ca-certificates\.crt;/,
+  );
+  assert.match(
+    server,
+    /proxy_ssl_conf_command\s+VerifyCAFile \/etc\/ssl\/certs\/ca-certificates\.crt;/,
+  );
+  assert.match(
+    server,
+    /proxy_ssl_conf_command\s+VerifyCAFile \/etc\/nginx\/certs\/ca\.crt;/,
+  );
+  assert.match(server, /proxy_ssl_verify\s+on;/);
+  assert.match(server, /proxy_ssl_verify_depth\s+3;/);
+
   const api = locationBlock(nginx, '/api/');
   assert.match(locationBlock(nginx, '= /api'), /proxy_pass https:\/\/api;/);
   assert.match(api, /js_access visage\.session;/);
@@ -1214,12 +1230,10 @@ test('writeNginxAssets renders external HTTPS upstreams with SNI and certificate
   assert.match(api, /proxy_set_header Authorization "";/);
   assert.match(api, /proxy_ssl_server_name on;/);
   assert.match(api, /proxy_ssl_name\s+api\.example\.test;/);
-  assert.match(
+  assert.doesNotMatch(
     api,
-    /proxy_ssl_trusted_certificate \/etc\/ssl\/certs\/ca-certificates\.crt;/,
+    /proxy_ssl_(trusted_certificate|conf_command|verify)/,
   );
-  assert.match(api, /proxy_ssl_verify\s+on;/);
-  assert.match(api, /proxy_ssl_verify_depth\s+3;/);
   assert.match(api, /proxy_pass https:\/\/api;/);
 });
 
@@ -1417,7 +1431,7 @@ test('writeNginxAssets separates service public hosts from backend TLS names', (
   const [, , server] = nginx.split('\n    server {');
   const api = locationBlock(server, '/');
   assert.match(api, /proxy_ssl_name\s+backend\.internal;/);
-  assert.match(api, /proxy_ssl_verify\s+on;/);
+  assert.match(server, /proxy_ssl_verify\s+on;/);
   assert.doesNotMatch(api, /js_access visage\.session;/);
 });
 

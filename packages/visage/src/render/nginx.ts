@@ -121,6 +121,12 @@ http {
         ssl_certificate     certs/tls.crt;
         ssl_certificate_key certs/tls.key;
 
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_ssl_conf_command        VerifyCAFile /etc/ssl/certs/ca-certificates.crt;
+        proxy_ssl_conf_command        VerifyCAFile /etc/nginx/certs/ca.crt;
+        proxy_ssl_verify              on;
+        proxy_ssl_verify_depth        3;
+
         access_log /var/log/nginx/access.log access_log_format;
 
         <%_ if (server.host === it.host) { %>
@@ -169,9 +175,6 @@ http {
             <%_ if (location.ssl) { %>
             proxy_ssl_server_name on;
             proxy_ssl_name        <%~ location.ssl.name %>;
-            proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
-            proxy_ssl_verify              on;
-            proxy_ssl_verify_depth        3;
             <%_ } %>
             proxy_pass <%~ location.proxyPass %>;
         }

@@ -140,10 +140,7 @@ describe('sessions and exchange', () => {
     assert.equal(alg, 'RS256');
     const jwk = keys.find((key) => key.kid === kid);
     assert.ok(jwk);
-    const key = createPublicKey({
-      key: jwk,
-      format: 'jwk',
-    });
+    const key = createPublicKey({ key: jwk, format: 'jwk' });
     assert.ok(
       verify(
         'RSA-SHA256',
@@ -161,7 +158,7 @@ describe('sessions and exchange', () => {
     return token;
   }
 
-  test('forwards the signed session ID token and identity', () => {
+  test('forwards the session ID token and identity', () => {
     assert.equal(claims('/profile').aud, edge);
   });
 

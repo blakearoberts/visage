@@ -370,6 +370,19 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
   const remotes = Object.fromEntries(
     Object.entries<VisageUpstream>({
       ...options.remotes,
+      ...(dex && {
+        session: {
+          host: issuer.hostname,
+          port,
+          auth: { forward: 'access' },
+          locations: {
+            '= /userinfo': {
+              directives: { rewrite: '^ /userinfo break' },
+            },
+          },
+          ...options.remotes?.session,
+        },
+      }),
       ...(!dex && {
         idp: {
           scheme: issuer.protocol === 'https:' ? 'https' : 'http',

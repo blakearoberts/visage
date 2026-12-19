@@ -14,17 +14,6 @@ export default defineConfig({
         },
       },
 
-      remotes: {
-        session: {
-          host: 'idp.localhost',
-          port: 9001,
-          directives: { rewrite: '^ /userinfo break' },
-          locations: {
-            '= /userinfo': { auth: { forward: 'access' } },
-          },
-        },
-      },
-
       // The following cookie settings can be used to test session locking.
       // cookie: { expire: '10s', refresh: '0' },
     }),

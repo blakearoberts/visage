@@ -49,6 +49,17 @@ test.describe('authenticated session', () => {
     );
   });
 
+  test('retrieve userinfo with the session access token', async ({
+    page,
+    baseURL,
+  }) => {
+    const response = await page.request.get('/session/userinfo', {
+      maxRedirects: 0,
+    });
+    await expect(response).toBeOK();
+    expect((await response.json()).aud).toBe(baseURL);
+  });
+
   test('exchange the session ID token for a whoami access token', async ({
     page,
     baseURL,

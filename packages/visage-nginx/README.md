@@ -98,3 +98,40 @@ server {
     }
 }
 ```
+
+## QuickJS Bundle Loader
+
+Load versioned JavaScript bundles without reloading NGINX.
+
+```nginx
+load_module modules/ngx_http_js_module.so;
+js_load_http_native_module modules/qjs_bundle_loader.so as bundles;
+
+events {}
+http {
+    js_engine qjs;
+    js_import render from /etc/nginx/ssr.js;
+
+    server {
+        listen 80;
+
+        location = / {
+            js_content render;
+        }
+        location = /index.html {
+            internal;
+            proxy_pass http://assets;
+        }
+        location / {
+            proxy_pass http://assets;
+        }
+    }
+}
+```
+
+Import `load` from `bundles` in your `js_content` handler. Each call to
+`load(version)` evaluates `/etc/nginx/bundles/<version>.js` and returns the
+resulting value.
+
+The version must be exactly 16 lowercase hexadecimal characters. Bundles must be
+nonempty and at most 16 MiB.

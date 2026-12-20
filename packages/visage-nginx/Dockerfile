@@ -8,9 +8,19 @@ COPY packages/visage-nginx/tsconfig.json packages/visage-nginx/tsconfig.build.js
 COPY packages/visage-nginx/src/ /workspace/packages/visage-nginx/src/
 RUN npm --prefix /workspace run build --workspace packages/visage-nginx
 
-FROM nginx:1.31.11-alpine
+FROM nginx:1.31.11-alpine AS base
 
-ARG OTEL_MODULE_VERSION=0.1.2
+FROM base AS loader
+RUN set -eux; \
+    apk add --no-cache gcc musl-dev; \
+    pkg="https://raw.githubusercontent.com/nginx/pkg-oss/${NGINX_VERSION}-${PKG_RELEASE}"; \
+    commit="$(curl -fsSL "$pkg/contrib/src/quickjs/version" | awk '$1 == "QUICKJS_GITHASH" {print $3}')"; \
+    echo "$commit" | grep -Eq '^[0-9a-f]{40}$'; \
+    curl -fsSL "https://raw.githubusercontent.com/bellard/quickjs/$commit/quickjs.h" -o quickjs.h
+COPY packages/visage-nginx/native/qjs_bundle_loader.c /
+RUN gcc -O2 -Wall -fPIC -shared -I. -o qjs_bundle_loader.so qjs_bundle_loader.c
+
+FROM base
 
 ENV NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx/http.d
 
@@ -24,8 +34,10 @@ RUN set -eux; \
     alpine_version="$(cut -d. -f1,2 /etc/alpine-release)"; \
     apk add --no-cache \
       --repository "https://nginx.org/packages/mainline/alpine/v${alpine_version}/main" \
-      "nginx-module-otel=${NGINX_VERSION}.${OTEL_MODULE_VERSION}-r${DYNPKG_RELEASE}"; \
+      "nginx-module-otel~${NGINX_VERSION}"; \
     mkdir -p "$NGINX_ENVSUBST_OUTPUT_DIR"
+
+COPY --from=loader /qjs_bundle_loader.so /usr/lib/nginx/modules/qjs_bundle_loader.so
 
 HEALTHCHECK --interval=1s --timeout=1s \
     CMD ["curl", "--fail", "--silent", "--show-error", "http://localhost"]

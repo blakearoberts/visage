@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 
 import { Document, stringify } from 'yaml';
@@ -28,7 +29,9 @@ function renderComposeConfig(config: VisageConfig): string {
       ]) => [name, { '<<': alias, ...service }] as const,
     ),
   );
-  const dex = config.dex ? new URL(config.dex.issuer).hostname : undefined;
+  const aliases = config.hosts.filter(
+    (host) => host !== 'localhost' && isIP(host) === 0,
+  );
   return stringify({
     'x-default-service': defaults,
     networks: Object.fromEntries(
@@ -61,7 +64,7 @@ function renderComposeConfig(config: VisageConfig): string {
                 ? [name]
                 : [],
             ),
-          ].map((name) => [name, dex ? { aliases: [dex] } : {}]),
+          ].map((name) => [name, aliases.length ? { aliases } : {}]),
         ),
       },
     },

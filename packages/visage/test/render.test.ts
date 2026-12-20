@@ -401,11 +401,12 @@ test('writeComposeConfig renders base services and custom services', (t) => {
     nginx: {},
     edge: {},
   });
+  const aliases = ['app.local.test', 'login.localhost'];
   assert.deepEqual(compose.services.nginx.networks, {
-    nginx: { aliases: ['login.localhost'] },
-    external: { aliases: ['login.localhost'] },
-    edge: { aliases: ['login.localhost'] },
-    api: { aliases: ['login.localhost'] },
+    nginx: { aliases },
+    external: { aliases },
+    edge: { aliases },
+    api: { aliases },
   });
   assert.deepEqual(compose.services.db.networks, ['db', 'backend']);
   assert.deepEqual(compose.secrets, {
@@ -549,8 +550,28 @@ test('writeComposeConfig publishes only the collector logging port', (t) => {
   ]);
 });
 
+test('writeComposeConfig aliases public DNS names on each NGINX network', (t) => {
+  const config = resolvedConfig(t, {
+    host: 'app.test',
+    client: { issuer: 'https://issuer.test' },
+    services: {
+      api: { host: 'api.test' },
+      local: { host: '127.0.0.1' },
+    },
+  });
+  writeComposeConfig(config);
+  const compose = parse(readGenerated(config, config.files.compose));
+  const aliases = ['app.test', 'api.test'];
+  assert.deepEqual(compose.services.nginx.networks, {
+    nginx: { aliases },
+    api: { aliases },
+    local: { aliases },
+  });
+});
+
 test('writeComposeConfig omits managed Dex service for external IdPs', (t) => {
   const config = resolvedConfig(t, {
+    host: 'localhost',
     client: { issuer: 'http://idp.localhost:5557/idp' },
     services: { whoami: { image: 'traefik/whoami' } },
   });

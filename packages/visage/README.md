@@ -116,6 +116,17 @@ visage({
 });
 ```
 
+#### Public Hostnames and Docker DNS
+
+Visage registers public hostnames as NGINX network aliases, excluding
+`localhost` and IP addresses.
+
+Some DNS resolvers treat all `.localhost` subdomains as loopback addresses. For
+consistent hostname resolution across containers, use `.test` hostnames instead.
+
+Visage may require elevated permissions to install the local certificate
+authority and update `/etc/hosts`.
+
 ### Remotes
 
 Remotes proxy to upstreams outside the Visage-managed Compose stack. By default,

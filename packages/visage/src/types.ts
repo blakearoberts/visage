@@ -563,9 +563,10 @@ export type VisageProxyPolicy = {
   /**
    * Request headers to set when proxying to the upstream. Values may include
    * NGINX variables. These are merged with Visage's default proxy headers:
-   * `Cookie`, `Host`, `X-Real-IP`, `X-Forwarded-For`, and
-   * `X-Forwarded-Proto`. `Host` defaults to the public hostname for services
-   * and the target hostname for remotes. It includes non-default ports.
+   * `Cookie`, `Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Host`,
+   * `X-Forwarded-Port`, and `X-Forwarded-Proto`. `Host` defaults to the public
+   * hostname for services and the target hostname for remotes. It includes
+   * non-default ports.
    */
   readonly headers?: { readonly [key: string]: string };
   /**

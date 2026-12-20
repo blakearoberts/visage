@@ -44,6 +44,12 @@ http {
         '"user.name":"$visage_user","http.request.method":"$request_method",'
         '"url.original":"$request_uri"}';
 
+    map "$http_host $request_port" $request_authority {
+        "~^ "          "";
+        "~ (?:443)?$"  $host;
+        default        $host:$request_port;
+    }
+
     # Allow WebSockets (Vite HMR).
     map $http_upgrade $connection_upgrade {
         default upgrade;
@@ -109,22 +115,22 @@ http {
     <%_ for (const server of it.servers) { %>
     server {
         listen <%~ server.port %> ssl;
-        server_name <%~ server.hostname %>;
+        server_name <%~ server.url.hostname %>;
 
-        if ($host != $server_name) {
+        if ($request_authority != <%~ server.url.host %>) {
             return 404;
         }
 
         # Evaluate CSRF before regex locations populate their captures.
-        set $public_origin <%~ server.origin %>;
+        set $public_origin <%~ server.url.origin %>;
         set $csrf_rejected $csrf_reject;
 
         error_page 497 = @https_redirect;
         location @https_redirect {
-            if ($host != $server_name) {
+            if ($request_authority != <%~ server.url.host %>) {
                 return 404;
             }
-            return 301 <%~ server.origin %>$request_uri;
+            return 301 <%~ server.url.origin %>$request_uri;
         }
 
         ssl_certificate     certs/tls.crt;
@@ -138,7 +144,7 @@ http {
 
         access_log /var/log/nginx/access.log access_log_format;
 
-        <%_ if (server.hostname === it.hostname) { %>
+        <%_ if (server.url.hostname === it.hostname) { %>
         include /etc/nginx/visage/session.conf;
         <%_ if (it.endSessionEndpoint) { %>
         set $end_session_endpoint <%~ it.endSessionEndpoint %>;
@@ -277,9 +283,8 @@ function renderNginxConfig(config: VisageConfig): string {
           : isIP(upstream.host) === 0,
     })),
     servers: config.hosts.map((host) => ({
-      hostname: host,
       port: config.app.port,
-      origin: new URL(`https://${host}:${config.app.port}`).origin,
+      url: new URL(`https://${host}:${config.app.port}`),
       locations: upstreams
         .filter(([, , publicHost]) => publicHost === host)
         .flatMap(([name, upstream]) =>

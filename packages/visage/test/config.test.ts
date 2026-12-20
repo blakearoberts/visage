@@ -940,6 +940,8 @@ test('resolveConfig normalizes remote location policies', (t) => {
     Host: 'api.internal',
     'X-Real-IP': '$remote_addr',
     'X-Forwarded-For': '$proxy_add_x_forwarded_for',
+    'X-Forwarded-Host': '$request_authority',
+    'X-Forwarded-Port': '$server_port',
     'X-Forwarded-Proto': '$scheme',
     'X-Service': 'api',
   });

@@ -1044,6 +1044,7 @@ test('writeNginxAssets omits the default HTTPS port from CSRF checks, redirects,
   const config = resolvedConfig(t, { port: 443 });
   writeNginxAssets(config);
   const nginx = readGeneratedNginx(config, 'nginx.conf');
+  assert.ok(nginx.includes('if ($request_authority != app.local.test)'));
   assert.ok(nginx.includes('set $public_origin https://app.local.test;'));
   assert.ok(nginx.includes('return 301 https://app.local.test$request_uri;'));
   assert.match(
@@ -1052,22 +1053,27 @@ test('writeNginxAssets omits the default HTTPS port from CSRF checks, redirects,
   );
 });
 
-test('writeNginxAssets rejects host mismatches before proxying or HTTPS redirects', (t) => {
+test('writeNginxAssets rejects authority mismatches before proxying or HTTPS redirects', (t) => {
   const config = resolvedConfig(t, {
     services: { api: { host: 'api.local.test' } },
   });
   writeNginxAssets(config);
   const nginx = readGeneratedNginx(config, 'nginx.conf');
+  assert.equal(
+    nginx
+      .match(/map [^\n]*\$request_authority\s*\{[^}]*\}/)?.[0]
+      .replace(/\s+/g, ' '),
+    'map "$http_host $request_port" $request_authority { "~^ " ""; "~ (?:443)?$" $host; default $host:$request_port; }',
+  );
   const servers = nginx.split('\n    server {').slice(1);
   assert.equal(servers.length, 3);
   for (const [index, host] of config.hosts.entries()) {
     const server = servers[index];
-    assert.match(
-      server.slice(0, server.indexOf('location ')),
-      /if \(\$host != \$server_name\) \{\s+return 404;/,
-    );
+    const guard = `if ($request_authority != ${host}:9443) { return 404; }`;
+    const beforeLocations = server.slice(0, server.indexOf('location '));
     const redirect = locationBlock(server, '@https_redirect');
-    assert.match(redirect, /if \(\$host != \$server_name\) \{\s+return 404;/);
+    assert.ok(beforeLocations.replace(/\s+/g, ' ').includes(guard));
+    assert.ok(redirect.replace(/\s+/g, ' ').includes(guard));
     assert.ok(
       redirect.includes(`return 301 https://${host}:9443$request_uri;`),
     );

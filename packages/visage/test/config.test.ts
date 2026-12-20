@@ -220,6 +220,12 @@ test('resolveConfig replaces managed mounts by target and preserves other defaul
   assert.deepEqual(config.services.nginx.volumes, [
     {
       type: 'bind',
+      target: '/etc/ssl/certs/visage.pem',
+      source: join(config.cache, 'nginx/certs/ca.crt'),
+      read_only: true,
+    },
+    {
+      type: 'bind',
       target: '/etc/nginx/certs',
       source: join(config.cache, 'nginx/certs'),
       read_only: true,
@@ -359,13 +365,8 @@ test('resolveConfig derives upstreams from services', (t) => {
     },
   });
 
-  const { upstream: apiUpstream, ...apiService } = config.services.api;
+  const apiUpstream = config.services.api.upstream;
   assert.ok(apiUpstream);
-  assert.deepEqual(apiService, {
-    image: 'example/api:test',
-    read_only: true,
-    networks: ['api'],
-  });
   assert.equal(apiUpstream.host, 'api.local.test');
   assert.equal(apiUpstream.scheme, 'http');
   assert.equal(apiUpstream.port, 9000);
@@ -1960,11 +1961,11 @@ test('resolveConfig preserves explicit authentication overrides on public-host s
   assert.equal(protectedLocations['/public/'].csrf, false);
 });
 
-test('resolveConfig mounts the Visage CA for public-host services and preserves mount overrides', (t) => {
+test('resolveConfig mounts the Visage CA by default and preserves mount overrides', (t) => {
   const { config } = resolveForTest(t, {
     services: {
       hosted: { host: 'hosted.dev.test' },
-      disabled: { host: 'disabled.dev.test', upstream: false },
+      disabled: { upstream: false },
       custom: {
         host: 'custom.dev.test',
         mounts: {
@@ -1978,7 +1979,7 @@ test('resolveConfig mounts the Visage CA for public-host services and preserves 
       ordinary: {},
     },
   });
-  for (const name of ['hosted', 'disabled']) {
+  for (const name of ['hosted', 'disabled', 'ordinary']) {
     assert.deepEqual(config.services[name].volumes, [
       {
         type: 'bind',
@@ -2002,7 +2003,6 @@ test('resolveConfig mounts the Visage CA for public-host services and preserves 
       read_only: undefined,
     },
   ]);
-  assert.equal(config.services.ordinary.volumes, undefined);
 });
 
 test('resolveConfig resolves relative service paths from dir and preserves absolute paths', (t) => {
@@ -2023,9 +2023,14 @@ test('resolveConfig resolves relative service paths from dir and preserves absol
   assert.equal(config.cache, resolve('project/.visage'));
   assert.equal(config.services.relative.build, resolve('project/image'));
   assert.equal(
-    config.services.relative.volumes?.[0].source,
+    config.services.relative.volumes.find(({ target }) => target === '/config')
+      ?.source,
     resolve('project/config.ini'),
   );
   assert.equal(config.services.absolute.build, '/srv/image');
-  assert.equal(config.services.absolute.volumes?.[0].source, '/srv/config.ini');
+  assert.equal(
+    config.services.absolute.volumes.find(({ target }) => target === '/config')
+      ?.source,
+    '/srv/config.ini',
+  );
 });

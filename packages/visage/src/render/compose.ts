@@ -46,7 +46,7 @@ function renderComposeConfig(config: VisageConfig): string {
       Object.values(config.services)
         .flatMap(({ volumes }) => volumes)
         .flatMap((volume) =>
-          volume && volume.type === 'volume' ? [[volume.source, {}]] : [],
+          volume.type === 'volume' ? [[volume.source, {}]] : [],
         ),
     ),
     services: {

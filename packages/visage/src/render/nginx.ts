@@ -55,15 +55,15 @@ http {
         HEAD     safe;
         OPTIONS  safe;
     }
-    map $http_origin $csrf_origin {
-        default invalid;
-        ''      absent;
-        "<%~ it.origin %>" match;
+    map "$public_origin $http_origin" $csrf_origin {
+        default           invalid;
+        "~^[^ ]+ $"       absent;
+        "~*^([^ ]+) \\1$"  match;
     }
-    map $http_referer $csrf_referer {
-        default invalid;
-        ''      absent;
-        "<%~ it.referer %>" match;
+    map "$public_origin $http_referer" $csrf_referer {
+        default                    invalid;
+        "~^[^ ]+ $"                absent;
+        "~^([^ ]+) \\1(?:[/?#]|$)"  match;
     }
     map "$csrf_method:$csrf_origin:$csrf_referer" $csrf_fallback {
         default             deny;
@@ -112,6 +112,11 @@ http {
         if ($host != $server_name) {
             return 404;
         }
+
+        # Evaluate CSRF before regex locations populate their captures.
+        set $public_origin <%~ server.origin %>;
+        set $csrf_rejected $csrf_reject;
+
         error_page 497 = @https_redirect;
         location @https_redirect {
             if ($host != $server_name) {
@@ -155,7 +160,7 @@ http {
 
             <%_ if (location.csrf) { %>
             add_header Vary "Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest, Origin, Referer" always;
-            if ($csrf_reject) {
+            if ($csrf_rejected) {
                 return 403;
             }
 
@@ -227,9 +232,6 @@ function indent(text: string, amount = 4): string {
 }
 
 function renderNginxConfig(config: VisageConfig): string {
-  const origin = new URL(`https://${config.app.host}:${config.app.port}`)
-    .origin;
-  const referer = `~^${origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([/?#]|$)`;
   const proxy = config.services.oauth2_proxy.upstream!;
   const upstreams = [
     ['app', config.app.upstream, config.app.host] as const,
@@ -251,8 +253,6 @@ function renderNginxConfig(config: VisageConfig): string {
       : `/run/secrets/${clientSecretName(config.app.client)}`,
     exchangeEndpoint: config.app.client.token,
     dex: Boolean(config.dex),
-    origin,
-    referer,
     telemetry: config.telemetry,
     hostname: config.app.host,
     cookieName: JSON.stringify(config.app.cookie.cookie_name),

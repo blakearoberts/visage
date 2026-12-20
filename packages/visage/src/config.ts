@@ -721,6 +721,15 @@ export function resolveConfig(
   const cache = join(options.dir, '.visage');
   const packageName = resolvePackage(options.dir);
   const services = resolveServicesConfig(options, packageName);
+  const hosts = new Set([options.host]);
+  for (const { host } of Object.values(services)) {
+    if (host !== undefined) hosts.add(host);
+  }
+  for (const name of Object.keys(services)) {
+    if (hosts.has(name.toLowerCase())) {
+      throw new Error('Public hostnames and service names must be distinct');
+    }
+  }
   const dex = resolveDexConfig(options, services.dex?.upstream);
   const dexOrigin = dex && new URL(`http://${dex.web.http}`).origin;
   const app = {
@@ -753,14 +762,7 @@ export function resolveConfig(
     ),
   };
   return {
-    hosts: [
-      ...new Set([
-        options.host,
-        ...Object.values(services)
-          .map((service) => service.host)
-          .filter((host) => host !== undefined),
-      ]),
-    ],
+    hosts: [...hosts],
     package: packageName,
     telemetry: Boolean(options.telemetry),
     secrets: options.secrets,

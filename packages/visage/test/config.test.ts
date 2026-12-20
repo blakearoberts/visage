@@ -392,6 +392,19 @@ test('resolveConfig skips automatic upstreams disabled by service configuration'
   assert.equal(config.services.worker.restart, undefined);
 });
 
+test('resolveConfig rejects public hostnames that match service names', (t) => {
+  const cases: VisageOptions[] = [
+    { host: 'nginx' },
+    { services: { api: { host: 'api' } } },
+    { services: { API: {}, reports: { host: 'api' } } },
+  ];
+  for (const options of cases) {
+    assert.throws(() => resolveForTest(t, options), {
+      message: 'Public hostnames and service names must be distinct',
+    });
+  }
+});
+
 test('resolveConfig rejects remotes sharing a service name even when its upstream is disabled', (t) => {
   for (const upstream of [undefined, false, {}] as const) {
     assert.throws(

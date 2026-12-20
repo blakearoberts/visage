@@ -110,16 +110,19 @@ js_load_http_native_module modules/qjs_bundle_loader.so as bundles;
 events {}
 http {
     js_engine qjs;
-    js_import render from /etc/nginx/ssr.js;
+    js_import render from /etc/nginx/visage/ssr.js;
 
     server {
         listen 80;
 
         location = / {
+            subrequest_output_buffer_size 256k;
             js_content render;
         }
         location = /index.html {
             internal;
+            proxy_pass_request_headers off;
+            proxy_pass_request_body    off;
             proxy_pass http://assets;
         }
         location / {
@@ -129,9 +132,8 @@ http {
 }
 ```
 
-Import `load` from `bundles` in your `js_content` handler. Each call to
-`load(version)` evaluates `/etc/nginx/bundles/<version>.js` and returns the
-resulting value.
+Import `load` from `bundles` in a custom handler or use the built-in
+[SSR handler](./src/ssr.ts).
 
 The version must be exactly 16 lowercase hexadecimal characters. Bundles must be
 nonempty and at most 16 MiB.

@@ -12,6 +12,8 @@ load_module /usr/lib/nginx/modules/ngx_http_js_module.so;
 load_module /usr/lib/nginx/modules/ngx_otel_module.so;
 <%_ } %>
 
+js_load_http_native_module modules/qjs_bundle_loader.so as bundles;
+
 pid /tmp/nginx.pid;
 
 events {}

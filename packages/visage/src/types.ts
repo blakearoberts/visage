@@ -490,6 +490,9 @@ export type VisageUpstream = VisageProxyPolicy & {
   /**
    * Path prefix prepended to all upstream locations.
    *
+   * The default prefix applies to upstreams at the app's hostname. Upstreams at
+   * different hostnames are not given a default prefix.
+   *
    * @defaultValue `/{name}`
    */
   readonly prefix?: string;

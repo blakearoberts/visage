@@ -1907,7 +1907,7 @@ test('resolveOptions defaults to authentication and CSRF when a service explicit
   const host = 'app.local.test';
   const { services } = resolveOptions({
     host,
-    services: { api: { host, upstream: { prefix: '/api' } } },
+    services: { api: { host } },
   });
 
   assert.partialDeepStrictEqual(services.api.upstream?.locations['/api/'], {

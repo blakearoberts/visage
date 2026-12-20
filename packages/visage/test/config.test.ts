@@ -427,7 +427,7 @@ test('resolveConfig rejects collisions with built-in services and remotes', (t) 
 
 test('resolveConfig preserves collector routes with partial upstream overrides', (t) => {
   for (const upstream of [
-    true,
+    undefined,
     {},
     { directives: { expires: 'off' } },
   ] as const) {
@@ -626,7 +626,7 @@ test('resolveConfig gives the application root its identity and WebSocket defaul
   assert.equal(root.csrf, true);
   assert.equal(root.ws, true);
   assert.equal(root.headers.Authorization, '""');
-  assert.equal(root.headers.Host, '$host');
+  assert.equal(root.headers.Host, 'app.local.test:9443');
   assert.equal(root.headers['X-Auth-Request-User'], '$visage_user');
   assert.equal(root.headers['X-Auth-Request-Email'], '""');
   assert.equal(root.headers[VisageEdgeKeyHeader], '$edge_key');
@@ -1126,7 +1126,10 @@ test('resolveConfig lets services and remotes override their own defaults', (t) 
   assert.deepEqual(config.services.api.command, ['serve']);
   assert.equal(apiUpstream.host, 'backend');
   assert.deepEqual(Object.keys(apiUpstream.locations), ['/api/']);
-  assert.equal(apiUpstream.locations['/api/'].headers?.Host, '$host');
+  assert.equal(
+    apiUpstream.locations['/api/'].headers?.Host,
+    'app.local.test:9443',
+  );
 
   assert.equal(config.remotes.external.host, 'external');
   assert.equal(config.remotes.external.port, 3000);
@@ -1141,7 +1144,7 @@ test('resolveConfig lets services and remotes override their own defaults', (t) 
   );
   assert.equal(
     config.remotes.external.locations['/app/'].headers?.Host,
-    'external',
+    'external:3000',
   );
   assert.equal(
     config.remotes.external.locations['/app/'].headers?.Upgrade,
@@ -1263,6 +1266,10 @@ test('resolveConfig preserves backend addresses, paths, and independent authenti
   assert.equal(config.services.api.upstream.locations['/'].auth.enabled, false);
   assert.equal(config.services.api.upstream.locations['/'].csrf, false);
   assert.equal(config.services.api.upstream.host, 'backend.internal');
+  assert.equal(
+    config.services.api.upstream.locations['/'].headers.Host,
+    'api.dev.test:9443',
+  );
   assert.ok(config.services.custom.upstream);
   assert.equal(
     config.services.custom.upstream.locations['/custom/'].auth.enabled,
@@ -1828,10 +1835,10 @@ test('resolveOptions merges base service defaults', () => {
   assert.equal(services.vite_loopback.command, undefined);
 });
 
-test('resolveOptions treats a true service upstream like an empty override', () => {
+test('resolveOptions resolves default routes for an empty service upstream', () => {
   for (const host of [undefined, 'api.dev.test']) {
     const { services } = resolveOptions({
-      services: { api: { host, upstream: true } },
+      services: { api: { host, upstream: {} } },
     });
     assert.ok(services.api.upstream);
     assert.deepEqual(

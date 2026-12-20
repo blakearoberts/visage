@@ -953,7 +953,7 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
     /proxy_set_header X-Auth-Request-Preferred-Username \$visage_preferred_username;/,
   );
   assert.match(api, /proxy_set_header Authorization "";/);
-  assert.match(api, /proxy_set_header Host api;/);
+  assert.match(api, /proxy_set_header Host api:8080;/);
   assert.match(api, /proxy_set_header X-Service api;/);
   assert.match(api, /proxy_buffer_size 16k;/);
   assert.match(api, /proxy_hide_header X-A;/);
@@ -1008,12 +1008,16 @@ test('writeNginxAssets omits OpenTelemetry config when telemetry is disabled', (
   assert.doesNotMatch(nginx, /otel_trace/);
 });
 
-test('writeNginxAssets uses canonical HTTPS origins for CSRF checks and redirects', (t) => {
+test('writeNginxAssets omits the default HTTPS port from CSRF checks, redirects, and Host', (t) => {
   const config = resolvedConfig(t, { port: 443 });
   writeNginxAssets(config);
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   assert.ok(nginx.includes('"https://app.local.test" match;'));
   assert.ok(nginx.includes('return 301 https://app.local.test$request_uri;'));
+  assert.match(
+    locationBlock(nginx, '/'),
+    /proxy_set_header Host app\.local\.test;/,
+  );
 });
 
 test('writeNginxAssets rejects host mismatches before proxying or HTTPS redirects', (t) => {
@@ -1216,7 +1220,7 @@ test('writeNginxAssets preserves browser host for the application upstream', (t)
   const app = upstreamBlock(nginx, 'app');
 
   assert.match(root, /if \(\$csrf_reject\) {\s+return 403;\s+}/);
-  assert.match(root, /proxy_set_header Host \$host;/);
+  assert.match(root, /proxy_set_header Host app\.local\.test:9443;/);
   assert.match(root, /js_access visage\.session;/);
   assert.doesNotMatch(root, /proxy_set_header Host host\.docker\.internal;/);
   assert.match(root, /proxy_set_header X-Auth-Request-User \$visage_user;/);

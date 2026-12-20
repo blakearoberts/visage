@@ -896,12 +896,6 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
   assert.match(nginx, /GET\s+safe;/);
   assert.match(nginx, /HEAD\s+safe;/);
   assert.match(nginx, /OPTIONS\s+safe;/);
-  assert.match(nginx, /map \$http_origin \$csrf_origin/);
-  assert.match(nginx, /"https:\/\/app\.local\.test:9443" match;/);
-  assert.match(nginx, /map \$http_referer \$csrf_referer/);
-  assert.ok(
-    nginx.includes('"~^https://app\\.local\\.test:9443([/?#]|$)" match;'),
-  );
   assert.match(
     nginx,
     /map "\$csrf_method:\$csrf_origin:\$csrf_referer" \$csrf_fallback/,
@@ -942,7 +936,7 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
     api,
     /add_header Vary "Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest, Origin, Referer" always;/,
   );
-  assert.match(api, /if \(\$csrf_reject\) {\s+return 403;\s+}/);
+  assert.match(api, /if \(\$csrf_rejected\) {\s+return 403;\s+}/);
   assert.match(api, /js_access visage\.session;/);
   assert.match(api, /proxy_set_header Cookie "";/);
   assert.match(api, /proxy_set_header X-Auth-Request-User "";/);
@@ -1008,11 +1002,36 @@ test('writeNginxAssets omits OpenTelemetry config when telemetry is disabled', (
   assert.doesNotMatch(nginx, /otel_trace/);
 });
 
+test('writeNginxAssets scopes CSRF origin and referer checks to each public server', (t) => {
+  const config = resolvedConfig(t, {
+    services: {
+      reports: { host: 'reports.local.test', upstream: { csrf: true } },
+    },
+  });
+  writeNginxAssets(config);
+  const nginx = readGeneratedNginx(config, 'nginx.conf');
+  assert.ok(nginx.includes('map "$public_origin $http_origin" $csrf_origin'));
+  assert.ok(nginx.includes('map "$public_origin $http_referer" $csrf_referer'));
+  assert.ok(nginx.includes('"~*^([^ ]+) \\1$"'));
+  assert.ok(nginx.includes('"~^([^ ]+) \\1(?:[/?#]|$)"'));
+  const [, app, reports] = nginx.split('\n    server {');
+  assert.ok(app.includes('set $public_origin https://app.local.test:9443;'));
+  assert.ok(
+    reports.includes('set $public_origin https://reports.local.test:9443;'),
+  );
+  for (const server of [app, reports]) {
+    assert.ok(
+      server.split('location ')[0].includes('set $csrf_rejected $csrf_reject;'),
+    );
+    assert.ok(locationBlock(server, '/').includes('if ($csrf_rejected)'));
+  }
+});
+
 test('writeNginxAssets omits the default HTTPS port from CSRF checks, redirects, and Host', (t) => {
   const config = resolvedConfig(t, { port: 443 });
   writeNginxAssets(config);
   const nginx = readGeneratedNginx(config, 'nginx.conf');
-  assert.ok(nginx.includes('"https://app.local.test" match;'));
+  assert.ok(nginx.includes('set $public_origin https://app.local.test;'));
   assert.ok(nginx.includes('return 301 https://app.local.test$request_uri;'));
   assert.match(
     locationBlock(nginx, '/'),
@@ -1219,7 +1238,7 @@ test('writeNginxAssets preserves browser host for the application upstream', (t)
   const root = locationBlock(nginx, '/');
   const app = upstreamBlock(nginx, 'app');
 
-  assert.match(root, /if \(\$csrf_reject\) {\s+return 403;\s+}/);
+  assert.match(root, /if \(\$csrf_rejected\) {\s+return 403;\s+}/);
   assert.match(root, /proxy_set_header Host app\.local\.test:9443;/);
   assert.match(root, /js_access visage\.session;/);
   assert.doesNotMatch(root, /proxy_set_header Host host\.docker\.internal;/);
@@ -1597,7 +1616,10 @@ test('writeNginxAssets isolates Dex public-host routes from application authenti
     idp,
     /proxy_set_header Cookie dex_session=\$cookie_dex_session;/,
   );
-  assert.doesNotMatch(idp, /visage\.session|session\.conf|\$csrf_reject/);
+  assert.doesNotMatch(
+    idp,
+    /visage\.session|session\.conf|if \(\$csrf_rejected\)/,
+  );
   assert.match(app, /idp\.local\.test:9443\/logout/);
 });
 

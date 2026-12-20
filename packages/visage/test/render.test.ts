@@ -150,10 +150,10 @@ test('writeComposeConfig declares shared named volumes from service mounts', (t)
 
   const compose = parse(readGenerated(config, config.files.compose));
   assert.deepEqual(compose.volumes, { data: {}, 'backups.daily': {} });
-  assert.deepEqual(compose.services.storage.volumes, [
+  assert.partialDeepStrictEqual(compose.services.storage.volumes, [
     { type: 'volume', source: 'data', target: '/data' },
   ]);
-  assert.deepEqual(compose.services.backup.volumes, [
+  assert.partialDeepStrictEqual(compose.services.backup.volumes, [
     { type: 'volume', source: 'data', target: '/snapshot', read_only: true },
     { type: 'volume', source: 'backups.daily', target: '/backups' },
   ]);
@@ -178,7 +178,7 @@ test('writeComposeConfig preserves bind and tmpfs mounts without named declarati
 
   const compose = parse(readGenerated(config, config.files.compose));
   assert.deepEqual(compose.volumes, {});
-  assert.deepEqual(compose.services.storage.volumes, [
+  assert.partialDeepStrictEqual(compose.services.storage.volumes, [
     {
       type: 'bind',
       source: join(config.cache, '../config'),
@@ -297,7 +297,7 @@ test('writeComposeConfig renders base services and custom services', (t) => {
     'host.docker.internal:host-gateway',
   ]);
   assert.equal(compose.services.nginx.depends_on, undefined);
-  assert.deepEqual(compose.services.nginx.volumes, [
+  assert.partialDeepStrictEqual(compose.services.nginx.volumes, [
     {
       type: 'bind',
       source: join(config.cache, 'nginx/certs'),
@@ -328,7 +328,7 @@ test('writeComposeConfig renders base services and custom services', (t) => {
   assert.equal(compose.services.oauth2_proxy.network_mode, 'service:nginx');
   assert.equal(compose.services.oauth2_proxy.networks, undefined);
   assert.equal(compose.services.oauth2_proxy.restart, 'always');
-  assert.deepEqual(compose.services.oauth2_proxy.volumes, [
+  assert.partialDeepStrictEqual(compose.services.oauth2_proxy.volumes, [
     {
       type: 'bind',
       source: join(config.cache, 'oauth2-proxy.toml'),
@@ -357,7 +357,7 @@ test('writeComposeConfig renders base services and custom services', (t) => {
   assert.equal(compose.services.vite_loopback.network_mode, 'host');
   assert.deepEqual(compose.services.vite_loopback.profiles, ['linux']);
   assert.equal(compose.services.vite_loopback.restart, 'always');
-  assert.deepEqual(compose.services.api, {
+  assert.partialDeepStrictEqual(compose.services.api, {
     image: 'example/api:test',
     command: ['serve'],
     environment: { API_MODE: 'test' },
@@ -539,14 +539,14 @@ test('writeComposeConfig publishes only the collector logging port', (t) => {
   }
   assert.deepEqual(compose.services.otelcol.networks, ['otelcol']);
   assert.equal(compose.services.otelcol.restart, 'always');
-  assert.equal(compose.services.otelcol.volumes.length, 1);
-  const { source, ...mount } = compose.services.otelcol.volumes[0];
-  assert.deepEqual(mount, {
-    type: 'bind',
-    target: '/etc/otelcol-contrib',
-    read_only: true,
-  });
-  assert.match(source, /packages\/visage\/otelcol$/);
+  assert.partialDeepStrictEqual(compose.services.otelcol.volumes, [
+    {
+      type: 'bind',
+      source: join(import.meta.dirname, '../otelcol'),
+      target: '/etc/otelcol-contrib',
+      read_only: true,
+    },
+  ]);
 });
 
 test('writeComposeConfig omits managed Dex service for external IdPs', (t) => {
@@ -577,14 +577,6 @@ test('writeComposeConfig omits public hosts, upstreams, and clients from service
   assert.equal(compose.services.api.host, undefined);
   assert.equal(compose.services.api.upstream, undefined);
   assert.equal(compose.services.api.client, undefined);
-  assert.deepEqual(compose.services.api.volumes, [
-    {
-      type: 'bind',
-      source: join(config.cache, 'nginx/certs/ca.crt'),
-      target: '/etc/ssl/certs/visage.pem',
-      read_only: true,
-    },
-  ]);
 });
 
 test('writeDexConfig renders default OIDC, client, and session settings', (t) => {

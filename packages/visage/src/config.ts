@@ -107,7 +107,7 @@ type ResolvedUpstream = {
 };
 
 type ResolvedService = Omit<VisageService, 'client' | 'mounts'> & {
-  readonly volumes?: readonly {
+  readonly volumes: readonly {
     readonly type: 'bind' | 'volume' | 'tmpfs';
     readonly target: string;
     readonly source?: string;
@@ -902,32 +902,24 @@ function resolveServicesConfig(
           ...(service.build !== undefined && {
             build: resolve(options.dir, service.build),
           }),
-          ...(mounts === undefined && service.host === undefined
-            ? {}
-            : {
-                volumes: Object.entries<VisageMount>({
-                  ...(service.host === undefined
-                    ? {}
-                    : {
-                        '/etc/ssl/certs/visage.pem': {
-                          bind: '.visage/nginx/certs/ca.crt',
-                          read_only: true,
-                        },
-                      }),
-                  ...mounts,
-                }).map(([target, { read_only, ...mount }]) => ({
-                  target,
-                  read_only,
-                  ...('bind' in mount
-                    ? {
-                        type: 'bind' as const,
-                        source: resolve(options.dir, mount.bind),
-                      }
-                    : 'volume' in mount
-                      ? { type: 'volume' as const, source: mount.volume }
-                      : { type: 'tmpfs' as const, tmpfs: mount }),
-                })),
-              }),
+          volumes: Object.entries<VisageMount>({
+            '/etc/ssl/certs/visage.pem': {
+              bind: '.visage/nginx/certs/ca.crt',
+              read_only: true,
+            },
+            ...mounts,
+          }).map(([target, { read_only, ...mount }]) => ({
+            target,
+            read_only,
+            ...('bind' in mount
+              ? {
+                  type: 'bind' as const,
+                  source: resolve(options.dir, mount.bind),
+                }
+              : 'volume' in mount
+                ? { type: 'volume' as const, source: mount.volume }
+                : { type: 'tmpfs' as const, tmpfs: mount }),
+          })),
           ...(service.network_mode === undefined
             ? { networks: [...new Set([name, ...(networks ?? [])])] }
             : {}),

@@ -462,7 +462,7 @@ export type VisageService = {
    */
   readonly networks?: readonly string[];
   /** Upstream override for this service. */
-  readonly upstream?: VisageUpstream | boolean;
+  readonly upstream?: VisageUpstream | false;
 } & DockerComposeOptions;
 
 /**
@@ -564,8 +564,8 @@ export type VisageProxyPolicy = {
    * Request headers to set when proxying to the upstream. Values may include
    * NGINX variables. These are merged with Visage's default proxy headers:
    * `Cookie`, `Host`, `X-Real-IP`, `X-Forwarded-For`, and
-   * `X-Forwarded-Proto`. `Host` defaults to the upstream host for remotes,
-   * and to `$host` for services.
+   * `X-Forwarded-Proto`. `Host` defaults to the public hostname for services
+   * and the target hostname for remotes. It includes non-default ports.
    */
   readonly headers?: { readonly [key: string]: string };
   /**

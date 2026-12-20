@@ -158,7 +158,6 @@ const BaseAppUpstream = {
   scheme: 'http',
   prefix: '',
   headers: {
-    Host: '$host',
     [VisageEdgeKeyHeader]: '$edge_key',
     'X-Auth-Request-User': '$visage_user',
   },
@@ -283,8 +282,6 @@ const DefaultProxyPolicy = {
   csrf: true,
   ws: false,
   headers: {
-    Host: '$host',
-
     // Mitigate header injection by clearing auth headers.
     Authorization: '""',
     Cookie: '""',
@@ -327,12 +324,11 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
         ...options.services?.vite_loopback,
       },
     }).map(([name, input]) => {
-      const { upstream: override, ...service } = {
+      const { upstream = {}, ...service } = {
         ...input,
         ...(input.host && { host: input.host.toLowerCase() }),
       };
-      if (override === false) return [name, service] as const;
-      const upstream = typeof override === 'object' ? override : {};
+      if (upstream === false) return [name, service] as const;
       const resolved = resolveUpstream(
         name,
         {
@@ -343,6 +339,10 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
           auth: {
             ...upstream.auth,
             enabled: upstream.auth?.enabled ?? (service.host ?? host) === host,
+          },
+          headers: {
+            Host: new URL(`https://${service.host ?? host}:${port}`).host,
+            ...upstream.headers,
           },
         },
         'id',
@@ -404,11 +404,7 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
       name,
       resolveUpstream(
         name,
-        {
-          ...upstream,
-          scheme: upstream.scheme ?? 'https',
-          headers: { Host: upstream.host ?? name, ...upstream.headers },
-        },
+        { ...upstream, scheme: upstream.scheme ?? 'https' },
         'access',
       ),
     ]),
@@ -501,13 +497,10 @@ function resolveDexService(options: VisageOptions) {
     ...BaseServiceDex,
     ...dex,
     mounts: { ...BaseServiceDex.mounts, ...dex.mounts },
-    upstream:
-      dex.upstream === false
-        ? false
-        : {
-            ...BaseServiceDex.upstream,
-            ...(typeof dex.upstream === 'object' ? dex.upstream : {}),
-          },
+    upstream: dex.upstream !== false && {
+      ...BaseServiceDex.upstream,
+      ...dex.upstream,
+    },
     environment: { ...BaseServiceDex.environment, ...dex.environment },
   } satisfies VisageService;
 }
@@ -552,14 +545,14 @@ function resolveOAuth2ProxyService(
     ],
     upstream: oauth2Proxy.upstream !== false && {
       ...BaseServiceOAuth2Proxy.upstream,
-      ...(typeof oauth2Proxy.upstream === 'object' ? oauth2Proxy.upstream : {}),
+      ...oauth2Proxy.upstream,
     },
   } satisfies VisageService;
 }
 
 function resolveOTelCollectorService(options: VisageOptions, fluentd: string) {
   const otelcol = options.services?.otelcol ?? {};
-  const upstream = typeof otelcol.upstream === 'object' ? otelcol.upstream : {};
+  const upstream = otelcol.upstream || {};
   const prefix = (
     upstream.prefix ?? BaseServiceOTelCollector.upstream.prefix
   ).replace(/(?<!\/)\/+$/, '');
@@ -750,6 +743,7 @@ export function resolveConfig(
         port: options.appPort,
         headers: {
           ...BaseAppUpstream.headers,
+          Host: new URL(`https://${options.host}:${options.port}`).host,
           ...(options.scopes.includes('email')
             ? { 'X-Auth-Request-Email': '$visage_email' }
             : {}),
@@ -952,11 +946,16 @@ function resolveUpstream(
   const prefix = upstream.prefix?.replace(/(?<!\/)\/+$/, '') ?? `/${name}`;
   const scheme = upstream.scheme ?? 'http';
   const host = upstream.host ?? name;
+  const port = upstream.port ?? (scheme === 'https' ? 443 : 80);
+  const headers = {
+    ...upstream.headers,
+    Host: upstream.headers?.Host ?? new URL(`${scheme}://${host}:${port}`).host,
+  };
   return {
     ...upstream,
     scheme,
     host,
-    port: upstream.port ?? (scheme === 'https' ? 443 : 80),
+    port,
     locations: Object.fromEntries(
       Object.entries<VisageProxyPolicy | boolean>(
         locations === false ? {} : locations,
@@ -985,7 +984,7 @@ function resolveUpstream(
                   : defaultForward
                 : forward,
           },
-          headers: { ...upstream.headers, ...policy.headers },
+          headers: { ...headers, ...policy.headers },
           directives: { ...upstream.directives, ...policy.directives },
         });
         const path = location.startsWith('=')

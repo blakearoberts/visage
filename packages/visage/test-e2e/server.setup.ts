@@ -5,7 +5,7 @@ import { expect, request, test as setup } from '@playwright/test';
 setup('start server example', async () => {
   const child = spawn(
     'npm',
-    ['run', 'dev', '--workspace', '@blakearoberts/visage-example-ssr'],
+    ['run', 'dev', '--workspace', '@blakearoberts/visage-example-server'],
     {
       detached: true,
       stdio: ['ignore', 'inherit', 'inherit'],

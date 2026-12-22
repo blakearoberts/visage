@@ -166,6 +166,35 @@ const BaseAppUpstream = {
   ws: true,
 } as const satisfies VisageUpstream;
 
+const SsrAppUpstream = {
+  http: 'js_import render from /etc/nginx/visage/render.js;',
+  locations: {
+    '/': true,
+    '= /': {
+      ws: false,
+      directives: {
+        js_content: 'render',
+        subrequest_output_buffer_size: '256k',
+      },
+    },
+    '= /index.html': {
+      ws: false,
+      auth: { enabled: false },
+      csrf: false,
+      directives: {
+        internal: '',
+        proxy_pass_request_headers: 'off',
+        proxy_pass_request_body: 'off',
+      },
+      headers: {
+        'Content-Length': '""',
+        'X-Auth-Request-User': '""',
+        'X-Auth-Request-Email': '""',
+      },
+    },
+  },
+} as const satisfies VisageUpstream;
+
 const BaseServiceDex = {
   host: 'idp.localhost',
   image: DockerImages.dex.image,
@@ -717,9 +746,12 @@ function resolveCookiePolicy({ cookie = {} }: VisageOptions) {
   } satisfies ResolvedCookiePolicy;
 }
 
-export function resolveConfig(
-  options: ResolvedVisageOptions & { readonly appPort: number },
-): VisageConfig {
+type ConfigOptions = ResolvedVisageOptions & {
+  readonly appPort: number;
+  readonly ssrDir?: string;
+};
+
+export function resolveConfig(options: ConfigOptions): VisageConfig {
   const cache = join(options.dir, '.visage');
   const packageName = resolvePackage(options.dir);
   const services = resolveServicesConfig(options, packageName);
@@ -751,6 +783,7 @@ export function resolveConfig(
       'app',
       {
         ...BaseAppUpstream,
+        ...(options.ssrDir && SsrAppUpstream),
         port: options.appPort,
         headers: {
           ...BaseAppUpstream.headers,
@@ -848,7 +881,7 @@ function resolvePackage(root: string): string {
 }
 
 function resolveServicesConfig(
-  options: ResolvedVisageOptions & { readonly appPort: number },
+  options: ConfigOptions,
   packageName: string,
 ): { readonly [name: string]: ResolvedService } {
   const { appPort, client: app, services, telemetry } = options;
@@ -873,6 +906,12 @@ function resolveServicesConfig(
       }),
       nginx: {
         ...services.nginx,
+        ...(options.ssrDir && {
+          mounts: {
+            ...services.nginx.mounts,
+            '/etc/nginx/bundles': { bind: options.ssrDir, read_only: true },
+          },
+        }),
         environment: {
           OTEL_SERVICE_NAMESPACE: packageName,
           ...services.nginx.environment,

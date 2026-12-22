@@ -49,7 +49,8 @@ http {
 }
 ```
 
-See the [E2E harness](./test-e2e/nginx.conf) for the full NGINX configuration.
+See the [E2E harness](./test-e2e/exchange/nginx.conf) for the full NGINX
+configuration.
 
 ## Policies
 
@@ -105,12 +106,12 @@ Load versioned JavaScript bundles without reloading NGINX.
 
 ```nginx
 load_module modules/ngx_http_js_module.so;
-js_load_http_native_module modules/qjs_bundle_loader.so as bundles;
+js_load_http_native_module modules/qjs_bundle_loader.so as bundle-loader;
 
 events {}
 http {
     js_engine qjs;
-    js_import render from /etc/nginx/visage/ssr.js;
+    js_import render from /etc/nginx/visage/render.js;
 
     server {
         listen 80;
@@ -132,8 +133,8 @@ http {
 }
 ```
 
-Import `load` from `bundles` in a custom handler or use the built-in
-[SSR handler](./src/ssr.ts).
+Import `load` from `bundle-loader` in a custom handler or use the built-in
+[SSR handler](./src/render.ts).
 
 The version must be exactly 16 lowercase hexadecimal characters. Bundles must be
 nonempty and at most 16 MiB.

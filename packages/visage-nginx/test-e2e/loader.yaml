@@ -1,8 +1,0 @@
-services:
-  edge:
-    build:
-      context: ../../..
-      dockerfile: packages/visage-nginx/Dockerfile
-    volumes:
-      - ../dist/test-e2e/loader:/etc/nginx/bundles:ro
-      - ./loader.conf:/etc/nginx/nginx.conf:ro

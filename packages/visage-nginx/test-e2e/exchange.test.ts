@@ -9,8 +9,8 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 describe('sessions and exchange', () => {
   const env = {
     ...process.env,
-    COMPOSE_FILE: 'test-e2e/compose.yaml',
-    COMPOSE_PROJECT_NAME: `visage-nginx-test-${process.pid}`,
+    COMPOSE_FILE: 'test-e2e/exchange/compose.yaml',
+    COMPOSE_PROJECT_NAME: `visage-nginx-exchange-${process.pid}`,
     VISAGE_TEST_SECRET: 'test-secret',
   };
 

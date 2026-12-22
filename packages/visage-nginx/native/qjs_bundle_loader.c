@@ -35,6 +35,15 @@ static JSValue load(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
 
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) {
+        if (errno == ENOENT) {
+            JSValue error = JS_NewError(ctx);
+            if (JS_IsException(error)) {
+                return JS_EXCEPTION;
+            }
+            JS_SetPropertyStr(ctx, error, "name", JS_NewString(ctx, "BundleNotFoundError"));
+            JS_SetPropertyStr(ctx, error, "message", JS_NewString(ctx, "Bundle not found"));
+            return JS_Throw(ctx, error);
+        }
         return JS_ThrowInternalError(ctx, "Cannot open bundle");
     }
 

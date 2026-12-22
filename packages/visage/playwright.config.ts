@@ -48,6 +48,7 @@ export default defineConfig({
     ...addExampleSpec('plugin', 'https://localhost:9001'),
     ...addExampleSpec('external-idp', 'https://localhost:9002'),
     ...addExampleSpec('server', 'https://localhost:9003'),
+    ...addExampleSpec('ssr', 'https://localhost:9004'),
   ],
   use: {
     channel: process.env.CI === 'true' ? 'chrome' : undefined,

@@ -16,7 +16,7 @@ teardown('stop server example', async () => {
       'docker',
       [
         'compose',
-        '--project-name=blakearoberts-visage-example-ssr-visage',
+        '--project-name=blakearoberts-visage-example-server-visage',
         'ps',
         '--format={{.Name}}',
       ],

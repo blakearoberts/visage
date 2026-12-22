@@ -5,7 +5,7 @@ import connect from 'connect';
 import { createServer as createViteServer, type ViteDevServer } from 'vite';
 
 const app = connect();
-const server = app.listen(6175, '127.0.0.1');
+const server = app.listen(6177, '127.0.0.1');
 
 const visage = createVisageServer({
   port: 9003,

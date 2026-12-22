@@ -8,7 +8,7 @@ const app = connect();
 const server = app.listen(6176);
 
 const visage = createVisageServer({
-  port: 9004,
+  port: 9005,
   services: { blob: { image: 'traefik/whoami' } },
 });
 await visage.listen(server);

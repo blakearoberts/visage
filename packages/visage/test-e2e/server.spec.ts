@@ -6,9 +6,6 @@ test('login and sign out', async ({ page, context }) => {
   await page.locator('input[name="login"]').fill(user.email);
   await page.locator('input[name="password"]').fill(user.password);
   await page.locator('button[type="submit"]').click();
-  await expect(page.locator('[data-test-id="ssr-identity"]')).toContainText(
-    user.email,
-  );
   await expect(page.locator('[data-test-id="csr-identity"]')).toContainText(
     'Hostname',
   );
@@ -22,7 +19,7 @@ test('login and sign out', async ({ page, context }) => {
 });
 
 test('reject direct access to the app server', async ({ request }) => {
-  const response = await request.get('http://127.0.0.1:6175/', {
+  const response = await request.get('http://127.0.0.1:6177/', {
     maxRedirects: 0,
     timeout: 1_000,
   });

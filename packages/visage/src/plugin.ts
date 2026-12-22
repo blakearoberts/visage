@@ -1,4 +1,4 @@
-import type { Plugin, ViteDevServer } from 'vite';
+import type { Plugin, PluginOption } from 'vite';
 
 import {
   formatComposeStatus,
@@ -11,9 +11,17 @@ import {
   createVisageUpgradeHandler,
 } from './middleware.ts';
 import { startVisageServer } from './server.ts';
+import { createSsrPlugin, ssrCacheDir } from './ssr.ts';
 import type { VisageOptions } from './types.ts';
 
-export function visage(options: VisageOptions = {}): Plugin {
+export const visage = Object.assign(
+  function visage(options: VisageOptions = {}): PluginOption {
+    return [createVisagePlugin(options), createSsrPlugin()];
+  },
+  { ssr: createSsrPlugin },
+);
+
+function createVisagePlugin(options: VisageOptions): Plugin {
   const host = options.host?.toLowerCase() ?? 'localhost';
   const { port: clientPort = 9001 } = options;
   let stop: (() => Promise<void>) | undefined;
@@ -45,7 +53,7 @@ export function visage(options: VisageOptions = {}): Plugin {
       };
     },
 
-    configureServer(vite: ViteDevServer) {
+    configureServer(vite) {
       const resolvedOptions = resolveOptions({
         ...options,
         dir: options.dir ?? vite.config.root,
@@ -69,6 +77,9 @@ export function visage(options: VisageOptions = {}): Plugin {
         const config = resolveConfig({
           ...resolvedOptions,
           appPort: address.port,
+          ssrDir: vite.config.environments.ssr?.input
+            ? ssrCacheDir(vite.config)
+            : undefined,
         });
         vite.resolvedUrls = {
           local: [

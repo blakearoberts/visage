@@ -117,7 +117,16 @@ export function createSsrPlugin(): Plugin {
 
     config(config, { command }) {
       if (command === 'build') return SSRConfig;
-      if (config.server?.ws === false || config.server?.ws?.path) return;
+      const server = (config.server ??= {});
+      // Chokidar otherwise drops subsequent saves within 50 ms.
+      if (server.watch !== null) {
+        server.watch ??= {};
+        server.watch.awaitWriteFinish ??= {
+          stabilityThreshold: 5,
+          pollInterval: 5,
+        };
+      }
+      if (server.ws === false || server.ws?.path) return;
       return { server: { ws: { path: '/@vite/ws' } } };
     },
 

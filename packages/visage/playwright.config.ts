@@ -11,6 +11,7 @@ function addExampleSpec(
   return [
     {
       name: setup,
+      expect: { toPass: { timeout: 20_000, intervals: [200] } },
       testMatch: `${setup}.ts`,
       teardown,
     },

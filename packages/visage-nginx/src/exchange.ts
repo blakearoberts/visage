@@ -1,15 +1,7 @@
-import fs from 'fs';
 import querystring from 'querystring';
 
-import type { Context, Credential } from './types.ts';
-
-function clientSecretFromFile(path: string) {
-  const cached = ngx.shared.client_secrets.get(path);
-  if (cached !== undefined) return cached;
-  const secret = fs.readFileSync(path, 'utf8');
-  ngx.shared.client_secrets.set(path, secret);
-  return secret;
-}
+import { postToken } from './oauth.ts';
+import type { Context } from './types.ts';
 
 export async function exchange(ctx: Context, next: () => Promise<void>) {
   const { credential = {}, variables } = ctx;
@@ -24,31 +16,19 @@ export async function exchange(ctx: Context, next: () => Promise<void>) {
     throw new Error('Missing token exchange configuration');
   }
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/x-www-form-urlencoded',
-  };
-  if (variables.session_client_secret_file) {
-    const secret = clientSecretFromFile(variables.session_client_secret_file);
-    const credentials = `${encodeURIComponent(clientId)}:${encodeURIComponent(secret)}`;
-    headers.Authorization =
-      'Basic ' + Buffer.from(credentials).toString('base64');
-  }
-  const response = await ngx.fetch(variables.exchange_endpoint, {
-    method: 'POST',
-    headers,
-    body: querystring.stringify({
+  const { credential: issued, status } = await postToken(
+    { id: clientId, secretFile: variables.session_client_secret_file },
+    variables.exchange_endpoint,
+    {
       ...querystring.parse(variables.exchange_params ?? ''),
-      ...(!variables.session_client_secret_file && { client_id: clientId }),
       grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
       requested_token_type: `urn:ietf:params:oauth:token-type:${variables.visage_forward}_token`,
       ...(variables.exchange_scope && { scope: variables.exchange_scope }),
       subject_token: subject,
       subject_token_type: `urn:ietf:params:oauth:token-type:${variables.visage_exchange}_token`,
-    }),
-  });
-  if (response.status !== 200) return ctx.return(response.status ?? 500);
-
-  const issued: Credential = await response.json();
+    },
+  );
+  if (issued === undefined) return ctx.return(status ?? 500);
   if (
     issued.issued_token_type === 'urn:ietf:params:oauth:token-type:id_token'
   ) {

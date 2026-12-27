@@ -3,7 +3,9 @@ import { session } from './session.ts';
 import { sign_out } from './sign-out.ts';
 import { use } from './use.ts';
 
-export type { Context, Credential, Middleware } from './types.ts';
+export type { Credential } from './oauth.ts';
+export { secretFromFile } from './secret.ts';
+export type { Context, Middleware } from './types.ts';
 export { exchange, session, sign_out, use };
 
 export default Object.assign(

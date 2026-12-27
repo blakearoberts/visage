@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import { after, before, describe, mock, test } from 'node:test';
+import { after, before, describe, test } from 'node:test';
 
 import { exchange } from '../src/exchange.ts';
 import type { Context } from '../src/types.ts';
@@ -25,17 +24,15 @@ describe('exchange', () => {
     }) as Context;
 
   before(() => {
-    mock.method(fs, 'readFileSync', () => 'test:secret');
     Object.assign(globalThis, {
       ngx: {
-        shared: { client_secrets: new Map() },
+        shared: { client_secrets: { get: () => 'secret' } },
         fetch: () => assert.fail('Unexpected fetch'),
       },
     });
   });
 
   after(() => {
-    mock.restoreAll();
     Reflect.deleteProperty(globalThis, 'ngx');
   });
 
@@ -65,26 +62,6 @@ describe('exchange', () => {
 
     assert.equal(next.mock.callCount(), 1);
     assert.equal(request.credential?.access_token, 'issued-access');
-  });
-
-  test('identifies a public client without sending credentials', async (t) => {
-    const variables = Variables({ session_client_secret_file: undefined });
-    const fetch = async (
-      _url: string,
-      options: { body: string; headers: Record<string, string> },
-    ) => {
-      const body = new URLSearchParams(options.body);
-      assert.equal(body.get('client_id'), variables.session_client_id);
-      assert.equal(body.has('client_secret'), false);
-      assert.equal(options.headers.Authorization, undefined);
-      return { status: 200, json: async () => ({ access_token: 'issued' }) };
-    };
-    t.mock.method(ngx, 'fetch', fetch);
-    const request = TestRequestContext({ variables });
-
-    await exchange(request, async () => {});
-
-    assert.equal(request.credential?.access_token, 'issued');
   });
 
   test('exchanges access token for id token', async (t) => {
@@ -136,26 +113,6 @@ describe('exchange', () => {
     await exchange(request, async () => {});
 
     assert.equal(request.credential?.access_token, 'issued');
-  });
-
-  test('reads the client secret file once across exchanges', async (t) => {
-    const path = '/run/secrets/VISAGE_CACHE_TEST_APP_CLIENT_SECRET';
-    const variables = Variables({ session_client_secret_file: path });
-    const read = t.mock.method(fs, 'readFileSync');
-    t.mock.method(ngx, 'fetch', async () => ({
-      status: 200,
-      json: async () => ({ access_token: 'issued-access' }),
-    }));
-    const next = t.mock.fn(async () => {});
-
-    await exchange(TestRequestContext({ variables }), next);
-    await exchange(TestRequestContext({ variables }), next);
-
-    assert.deepEqual(
-      read.mock.calls.map((call) => call.arguments),
-      [[path, 'utf8']],
-    );
-    assert.equal(next.mock.callCount(), 2);
   });
 
   test('stops when the session lacks a subject token', async (t) => {

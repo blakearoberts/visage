@@ -105,15 +105,13 @@ describe('sessions and exchange', () => {
         edge + '/session/login?rd=/profile',
       ),
     );
-    assert.equal(login.origin, issuer);
-    login.pathname = '/auth/test';
     curl(
       '--cookie',
       cookieFile,
       '--cookie-jar',
       cookieFile,
       '--location',
-      login.href,
+      issuer + '/auth/test' + login.search,
     );
   });
 

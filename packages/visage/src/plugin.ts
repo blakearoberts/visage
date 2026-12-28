@@ -1,3 +1,6 @@
+import { mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import type { Plugin, PluginOption } from 'vite';
 
 import {
@@ -11,25 +14,20 @@ import {
   createVisageUpgradeHandler,
 } from './middleware.ts';
 import { startVisageServer } from './server.ts';
-import { createSsrPlugin, ssrCacheDir } from './ssr.ts';
+import { createSsrPlugin } from './ssr.ts';
 import type { VisageOptions } from './types.ts';
 
 export const visage = Object.assign(
   function visage(options: VisageOptions = {}): PluginOption {
-    return [createVisagePlugin(options), createSsrPlugin()];
+    return [createVisagePlugin(options), createSsrPlugin(options.dir)];
   },
-  { ssr: createSsrPlugin },
+  { ssr: () => createSsrPlugin() },
 );
 
 function createVisagePlugin(options: VisageOptions): Plugin {
   const host = options.host?.toLowerCase() ?? 'localhost';
   const { port: clientPort = 9001 } = options;
-  let stop: (() => Promise<void>) | undefined;
-  const closeBundle = () => {
-    const result = stop?.();
-    stop = undefined;
-    return result?.finally(() => process.off('SIGINT', closeBundle));
-  };
+  let shutdown: (() => Promise<void>) | undefined;
 
   return {
     name: 'visage',
@@ -74,12 +72,11 @@ function createVisagePlugin(options: VisageOptions): Plugin {
           throw new Error('Failed to resolve port for Visage');
         }
 
+        const ssr = Boolean(vite.config.environments.quickjs?.input);
         const config = resolveConfig({
           ...resolvedOptions,
           appPort: address.port,
-          ssrDir: vite.config.environments.ssr?.input
-            ? ssrCacheDir(vite.config)
-            : undefined,
+          ssr,
         });
         vite.resolvedUrls = {
           local: [
@@ -88,11 +85,22 @@ function createVisagePlugin(options: VisageOptions): Plugin {
           network: [],
         };
 
-        stop = withComposeStatus(
+        const bundles = join(config.cache, 'bundles/ssr');
+        if (ssr) await mkdir(bundles, { recursive: true });
+        const stop = withComposeStatus(
           config,
           await startVisageServer(config),
           vite.config,
         );
+        const close = () => vite.close();
+        shutdown = async () => {
+          // A failed restart closes the replacement while this server still listens.
+          if (vite.httpServer?.listening) return;
+          shutdown = undefined;
+          process.off('SIGINT', close);
+          await stop();
+          if (ssr) await rm(bundles, { recursive: true, force: true });
+        };
         vite.bindCLIShortcuts({
           customShortcuts: [
             {
@@ -105,12 +113,14 @@ function createVisagePlugin(options: VisageOptions): Plugin {
             },
           ],
         });
-        process.on('SIGINT', closeBundle);
+        process.on('SIGINT', close);
         return result;
       };
     },
 
-    closeBundle,
+    closeServer() {
+      return shutdown?.();
+    },
   };
 }
 

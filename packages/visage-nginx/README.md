@@ -136,5 +136,4 @@ http {
 Import `load` from `bundle-loader` in a custom handler or use the built-in
 [SSR handler](./src/render.ts).
 
-The version must be exactly 16 lowercase hexadecimal characters. Bundles must be
-nonempty and at most 16 MiB.
+The version must be exactly 16 lowercase hexadecimal characters.

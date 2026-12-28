@@ -748,7 +748,7 @@ function resolveCookiePolicy({ cookie = {} }: VisageOptions) {
 
 type ConfigOptions = ResolvedVisageOptions & {
   readonly appPort: number;
-  readonly ssrDir?: string;
+  readonly ssr?: boolean;
 };
 
 export function resolveConfig(options: ConfigOptions): VisageConfig {
@@ -783,7 +783,7 @@ export function resolveConfig(options: ConfigOptions): VisageConfig {
       'app',
       {
         ...BaseAppUpstream,
-        ...(options.ssrDir && SsrAppUpstream),
+        ...(options.ssr && SsrAppUpstream),
         port: options.appPort,
         headers: {
           ...BaseAppUpstream.headers,
@@ -906,10 +906,13 @@ function resolveServicesConfig(
       }),
       nginx: {
         ...services.nginx,
-        ...(options.ssrDir && {
+        ...(options.ssr && {
           mounts: {
             ...services.nginx.mounts,
-            '/etc/nginx/bundles': { bind: options.ssrDir, read_only: true },
+            '/etc/nginx/bundles': {
+              bind: '.visage/bundles/ssr',
+              read_only: true,
+            },
           },
         }),
         environment: {

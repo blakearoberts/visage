@@ -7,9 +7,12 @@ let cache: { version: string; render: Render } | undefined;
 
 export default async function render(ctx: NginxHTTPRequest) {
   // Retry immediately, then back off if the renderer keeps changing.
-  for (const delay of [0, 0, 10, 20, 40]) {
+  for (const [attempt, delay] of [0, 0, 10, 20, 40].entries()) {
     if (delay) await new Promise<void>((resolve) => setTimeout(resolve, delay));
-    const req = await ctx.subrequest('/index.html');
+    const req = await ctx.subrequest(
+      '/index.html',
+      attempt ? 'visage-retry' : '',
+    );
     const html = req.responseText;
     if (req.status !== 200) return ctx.return(502);
 

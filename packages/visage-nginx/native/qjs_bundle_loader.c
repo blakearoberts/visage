@@ -8,7 +8,6 @@
 
 #define ROOT "/etc/nginx/bundles/"
 #define VERSION_LEN 16
-#define MAX_BUNDLE_SIZE (16 * 1024 * 1024)
 
 static JSValue load(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
@@ -47,8 +46,7 @@ static JSValue load(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
         return JS_ThrowInternalError(ctx, "Cannot open bundle");
     }
 
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0
-        || st.st_size > MAX_BUNDLE_SIZE) {
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) {
         close(fd);
         return JS_ThrowInternalError(ctx, "Invalid bundle file");
     }

@@ -87,26 +87,15 @@ visage({ host: 'localhost', port: 9001 });
 
 ```ts
 export default defineConfig({
-  environments: { ssr: { input: './src/entry-server.tsx' } },
+  environments: { quickjs: { input: './src/entry-server.tsx' } },
   plugins: [visage()],
 });
 ```
 
-Make a synchronous `render({ user, email })` function the entry's only export
-using `export default`. It runs in NGINX QuickJS and returns HTML. In
-`index.html`, put `<!--ssr-outlet-->` inside the element you hydrate and
-`<!--ssr-identity-->` inside a `<script type="application/json">`. Read that
-JSON on the client to hydrate with the same identity.
+Declare a default export, `render({ user, email })`, that returns HTML. It will
+run in NGINX QuickJS.
 
-Visage rebuilds the renderer during development and reloads the page for
-server-only edits. Each Vite root gets its own renderer under `visage/ssr` in
-Vite's `cacheDir`. `vite build` writes client assets to `dist/client` and the
-renderer to `dist/server/<hash>.js`. The generated HTML selects the renderer by
-content hash.
-
-See the [SSR example](../../examples/ssr) for rendering and hydration with the
-Vite plugin. The [standalone server example](../../examples/server) renders
-React in its own Node request handler with Vite in middleware mode.
+See [SSR example](../../examples/ssr).
 
 ### Services
 

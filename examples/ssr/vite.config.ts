@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-  environments: { ssr: { input: './src/entry-server.tsx' } },
+  environments: { quickjs: { input: './src/entry-server.tsx' } },
   server: { port: 6175, strictPort: true },
   plugins: [
     react(),

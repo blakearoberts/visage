@@ -1,71 +1,35 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { test } from 'node:test';
 
 import { sign_out } from '../src/sign-out.ts';
 import type { Context } from '../src/types.ts';
 
-describe('sign_out', () => {
-  const TestRequestContext = (overrides: Partial<Context> = {}) =>
-    ({
-      headersOut: {},
-      variables: { session_cookie_name: 'sess' },
-      session_cookie: 'sess=next',
-      ...overrides,
-    }) as Context;
-
-  test('redirects to root by default', async () => {
-    const request = TestRequestContext({
-      variables: { end_session_endpoint: '' },
-    });
-    await sign_out(request, async () => {});
-    assert.equal(request.sign_out_redirect, '/');
-  });
-
-  test('removes Set-Cookie for session before sign-out', async (t) => {
-    const request = TestRequestContext({
-      headersOut: {
-        'Set-Cookie': [
-          'sess=next',
-          'other=next; Path=/',
-          'sess=next; Secure; Path=/',
-          'sess=old; Path=/',
-          'sess-extra=next; Path=/',
-        ],
-      },
-    });
-    const next = t.mock.fn(async () => {
-      assert.equal(request.session_cookie, 'sess=next');
-      assert.deepEqual(request.headersOut['Set-Cookie'], [
-        'other=next; Path=/',
-        'sess-extra=next; Path=/',
-      ]);
-    });
-
-    await sign_out(request, next);
-
-    assert.equal(next.mock.callCount(), 1);
-  });
-
-  test('continues without adding a Set-Cookie header', async (t) => {
-    const request = TestRequestContext();
-    const next = t.mock.fn(async () => {});
-
-    await sign_out(request, next);
-
-    assert.equal(request.headersOut['Set-Cookie'], undefined);
-    assert.equal(next.mock.callCount(), 1);
-  });
-
-  test('preserve cookies without a session', async (t) => {
-    const request = TestRequestContext({
-      headersOut: { 'Set-Cookie': ['sess=old'] },
-      session_cookie: undefined,
-    });
-    const next = t.mock.fn(async () => {});
-
-    await sign_out(request, next);
-
-    assert.deepEqual(request.headersOut['Set-Cookie'], ['sess=old']);
-    assert.equal(next.mock.callCount(), 1);
-  });
+/**
+ * @see [Requirement 56](../README.md#req-56)
+ * @see [Requirement 57](../README.md#req-57)
+ * @see [Requirement 46](../README.md#req-46)
+ */
+test('logout preserves endpoint parameters and adds the ID token and return URI', async (t) => {
+  const respond = t.mock.fn<Context['return']>();
+  const variables: NginxVariables = {
+    session_cookie_name: 'sess',
+    session_issuer: 'https://issuer',
+    end_session_endpoint: 'https://issuer/logout?client=app',
+    post_logout_redirect_uri: 'https://app/',
+  };
+  const request: Partial<Context> = {
+    credential: { id_token: 'session-id', access_token: 'session-access' },
+    variables,
+    headersOut: {},
+    return: respond,
+  };
+  await sign_out(request as Context, async () => {});
+  const [, location] = respond.mock.calls[0].arguments;
+  const redirect = new URL(String(location));
+  assert.equal(redirect.searchParams.get('client'), 'app');
+  assert.equal(redirect.searchParams.get('id_token_hint'), 'session-id');
+  assert.equal(
+    redirect.searchParams.get('post_logout_redirect_uri'),
+    'https://app/',
+  );
 });

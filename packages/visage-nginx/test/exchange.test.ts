@@ -5,28 +5,27 @@ import { exchange } from '../src/exchange.ts';
 import type { Context } from '../src/types.ts';
 
 describe('exchange', () => {
-  const Variables = (overrides: Partial<NginxVariables> = {}) =>
-    ({
-      session_client_id: 'https://edge.example.org',
-      session_client_secret_file:
-        '/run/secrets/VISAGE_ISSUER_EXAMPLE_ORG_APP_CLIENT_SECRET',
-      exchange_endpoint: 'https://issuer.example.org/token',
-      visage_exchange: 'id',
-      visage_forward: 'access',
-      ...overrides,
-    }) as NginxVariables;
-
-  const TestRequestContext = (overrides: Partial<Context> = {}) =>
-    ({
-      variables: Variables(),
-      credential: { id_token: 'session-id', access_token: 'session-access' },
-      ...overrides,
-    }) as Context;
+  const issuer = 'https://issuer.example.org';
+  const discovered = issuer + '/token';
+  const defaults: NginxVariables = {
+    session_client_id: 'https://edge.example.org',
+    session_client_secret_file:
+      '/run/secrets/VISAGE_ISSUER_EXAMPLE_ORG_APP_CLIENT_SECRET',
+    session_issuer: issuer,
+    visage_exchange: 'id',
+    visage_forward: 'access',
+  };
+  const session = { id_token: 'session-id', access_token: 'session-access' };
 
   before(() => {
     Object.assign(globalThis, {
       ngx: {
-        shared: { client_secrets: { get: () => 'secret' } },
+        shared: {
+          client_secrets: { get: () => 'secret' },
+          oidc_providers: new Map([
+            [issuer, JSON.stringify({ token_endpoint: discovered })],
+          ]),
+        },
         fetch: () => assert.fail('Unexpected fetch'),
       },
     });
@@ -36,112 +35,127 @@ describe('exchange', () => {
     Reflect.deleteProperty(globalThis, 'ngx');
   });
 
-  test('exchanges id token for access token', async (t) => {
-    const request = TestRequestContext();
-    const fetch = async (_url: string, options: { body: string }) => {
-      const body = Object.fromEntries(new URLSearchParams(options.body));
-      assert.deepEqual(body, {
-        grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
-        subject_token: 'session-id',
-        subject_token_type: 'urn:ietf:params:oauth:token-type:id_token',
-        requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
-      });
-      return {
+  const types = {
+    id: 'urn:ietf:params:oauth:token-type:id_token',
+    access: 'urn:ietf:params:oauth:token-type:access_token',
+  };
+  for (const { from, to, tokenType, endpoint } of [
+    {
+      from: 'id',
+      to: 'access',
+      tokenType: 'Bearer',
+      endpoint: issuer + '/oauth/token',
+    },
+    { from: 'access', to: 'id', tokenType: 'N_A', endpoint: undefined },
+  ] as const) {
+    /**
+     * @see [Requirement 77](../README.md#req-77)
+     * @see [Requirement 78](../README.md#req-78)
+     * @see [Requirement 81](../README.md#req-81)
+     */
+    test(`exchanges the session ${from}_token for an ${to}_token`, async (t) => {
+      const request: Partial<Context> = {
+        variables: {
+          ...defaults,
+          exchange_endpoint: endpoint,
+          visage_exchange: from,
+          visage_forward: to,
+        },
+        credential: { ...session },
+      };
+      const issued = 'opaque-token';
+      const fetch = t.mock.method(ngx, 'fetch', async () => ({
         status: 200,
         json: async () => ({
-          issued_token_type: 'urn:ietf:params:oauth:token-type:access_token',
-          token_type: 'Bearer',
-          access_token: 'issued-access',
+          issued_token_type: types[to],
+          token_type: tokenType,
+          access_token: issued,
         }),
-      };
-    };
-    t.mock.method(ngx, 'fetch', fetch);
-    const next = t.mock.fn(async () => {});
+      }));
+      const next = t.mock.fn(async () => {});
 
-    await exchange(request, next);
+      await exchange(request as Context, next);
 
-    assert.equal(next.mock.callCount(), 1);
-    assert.equal(request.credential?.access_token, 'issued-access');
-  });
-
-  test('exchanges access token for id token', async (t) => {
-    const request = TestRequestContext({
-      variables: Variables({ visage_exchange: 'access', visage_forward: 'id' }),
+      assert.equal(fetch.mock.callCount(), 1);
+      const [url, options] = fetch.mock.calls[0].arguments;
+      assert.equal(url, endpoint ?? discovered);
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(options?.body)), {
+        grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+        subject_token: session[`${from}_token`],
+        subject_token_type: types[from],
+        requested_token_type: types[to],
+      });
+      assert.equal(request.credential?.[`${to}_token`], issued);
+      assert.equal(next.mock.callCount(), 1);
     });
-    const fetch = async (_url: string, options: { body: string }) => {
-      const body = Object.fromEntries(new URLSearchParams(options.body));
-      assert.deepEqual(body, {
-        grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
-        subject_token: 'session-access',
-        subject_token_type: 'urn:ietf:params:oauth:token-type:access_token',
-        requested_token_type: 'urn:ietf:params:oauth:token-type:id_token',
-      });
-      return {
-        status: 200,
-        json: async () => ({
-          issued_token_type: 'urn:ietf:params:oauth:token-type:id_token',
-          token_type: 'N_A',
-          access_token: 'issued-id',
-        }),
-      };
-    };
-    t.mock.method(ngx, 'fetch', fetch);
-    const next = t.mock.fn(async () => {});
+  }
 
-    await exchange(request, next);
-
-    assert.equal(next.mock.callCount(), 1);
-    assert.equal(request.credential?.id_token, 'issued-id');
-  });
-
-  test('sends configured scopes and form-encoded exchange parameters', async (t) => {
-    const variables = Variables({
+  /**
+   * @see [Requirement 77](../README.md#req-77)
+   * @see [Requirement 79](../README.md#req-79)
+   * @see [Requirement 81](../README.md#req-81)
+   */
+  test('sends configured scopes and parameters without overriding the selected subject', async (t) => {
+    const variables = {
+      ...defaults,
       exchange_scope: 'read write',
       exchange_params: 'audience=reports&tenant=a%26b&subject_token=ignored',
-    });
-    const fetch = async (_url: string, options: { body: string }) => {
-      const body = new URLSearchParams(options.body);
-      assert.equal(body.get('scope'), 'read write');
-      assert.equal(body.get('audience'), 'reports');
-      assert.equal(body.get('tenant'), 'a&b');
-      assert.deepEqual(body.getAll('subject_token'), ['session-id']);
-      return { status: 200, json: async () => ({ access_token: 'issued' }) };
     };
-    const request = TestRequestContext({ variables });
-    t.mock.method(ngx, 'fetch', fetch);
+    const fetch = t.mock.method(ngx, 'fetch', async () => ({
+      status: 200,
+      json: async () => ({
+        access_token: 'opaque-token',
+        issued_token_type: types.access,
+      }),
+    }));
 
-    await exchange(request, async () => {});
+    const request: Partial<Context> = { variables, credential: { ...session } };
+    await exchange(request as Context, async () => {});
 
-    assert.equal(request.credential?.access_token, 'issued');
+    const body = new URLSearchParams(fetch.mock.calls[0].arguments[1]?.body);
+    assert.equal(body.get('scope'), 'read write');
+    assert.equal(body.get('audience'), 'reports');
+    assert.equal(body.get('tenant'), 'a&b');
+    assert.deepEqual(body.getAll('subject_token'), ['session-id']);
   });
 
-  test('stops when the session lacks a subject token', async (t) => {
-    const request = TestRequestContext({
-      credential: { access_token: 'session-access' },
-    });
-    const fetch = t.mock.method(ngx, 'fetch');
-    const next = t.mock.fn(async () => {});
-
-    await assert.rejects(exchange(request, next), {
-      message: 'Missing token exchange configuration',
-    });
-
-    assert.equal(fetch.mock.callCount(), 0);
-    assert.equal(next.mock.callCount(), 0);
-  });
-
-  test('preserves the session when denied exchange', async (t) => {
+  /**
+   * @see [Requirement 29](../README.md#req-29)
+   * @see [Requirement 68](../README.md#req-68)
+   */
+  test('returns 403 and preserves the session when exchange returns 400', async (t) => {
     const respond = t.mock.fn<Context['return']>();
-    const request = TestRequestContext({ return: respond });
-    const credential = { ...request.credential };
-    const fetch = t.mock.method(ngx, 'fetch', async () => ({ status: 400 }));
-    const next = t.mock.fn(async () => {});
+    const request: Partial<Context> = {
+      variables: defaults,
+      credential: { ...session },
+      return: respond,
+    };
+    t.mock.method(ngx, 'fetch', async () => ({
+      status: 400,
+      json: async () => ({ error: 'invalid_request' }),
+    }));
 
-    await exchange(request, next);
+    await exchange(request as Context, async () => assert.fail());
 
-    assert.deepEqual(respond.mock.calls[0]?.arguments, [400]);
-    assert.equal(fetch.mock.callCount(), 1);
-    assert.deepEqual(request.credential, credential);
-    assert.equal(next.mock.callCount(), 0);
+    assert.deepEqual(respond.mock.calls[0]?.arguments, [403]);
+    assert.deepEqual(request.credential, session);
+  });
+
+  /** @see [Requirement 27](../README.md#req-27) */
+  test('returns 502 when exchange returns 500', async (t) => {
+    const respond = t.mock.fn<Context['return']>();
+    const request: Partial<Context> = {
+      variables: defaults,
+      credential: session,
+      return: respond,
+    };
+    t.mock.method(ngx, 'fetch', async () => ({
+      status: 500,
+      json: async () => ({ error: 'server_error' }),
+    }));
+
+    await exchange(request as Context, async () => assert.fail());
+
+    assert.deepEqual(respond.mock.calls[0]?.arguments, [502]);
   });
 });

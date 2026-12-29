@@ -2,13 +2,8 @@ import querystring from 'querystring';
 
 import { secretFromFile } from './secret.ts';
 
-interface Client {
-  readonly id: string;
-  readonly secretFile?: string;
-}
-
 export type Credential = {
-  readonly access_token?: string;
+  readonly access_token: string;
   readonly id_token?: string;
   readonly issued_token_type?: string;
   readonly refresh_token?: string;
@@ -17,12 +12,17 @@ export type Credential = {
   readonly scope?: string;
 };
 
+function isCredential(obj: object): obj is Credential {
+  return 'access_token' in obj;
+}
+
 export async function postToken(
-  client: Client,
+  client: { readonly id: string; readonly secretFile?: string },
   endpoint: string,
-  params: Record<string, string | string[] | undefined>,
-) {
+  params: { readonly [key: string]: string | readonly string[] | undefined },
+): Promise<{ status: number; credential?: Credential; error?: string }> {
   const { id, secretFile } = client;
+
   const headers: Record<string, string> = {
     'Content-Type': 'application/x-www-form-urlencoded',
   };
@@ -40,7 +40,18 @@ export async function postToken(
       ...(!secretFile && { client_id: id }),
     }),
   });
-  if (response.status !== 200) return { status: response.status };
-  const credential: Credential = await response.json();
+
+  if (response.status !== 200) {
+    const body = await response.json();
+    return {
+      status: response.status,
+      error: 'error' in body ? String(body.error) : undefined,
+    };
+  }
+
+  const credential = await response.json();
+  if (!isCredential(credential)) {
+    throw new Error('Invalid token response');
+  }
   return { status: response.status, credential };
 }

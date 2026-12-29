@@ -11,16 +11,10 @@ services:
       interval: 1s
       timeout: 1s
       retries: 30
-  sessions:
-    network_mode: service:edge
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
-    command: [--config=/etc/oauth2-proxy/test.toml]
-    volumes:
-      - ./oauth2-proxy.toml:/etc/oauth2-proxy/test.toml:ro
+  edge:
     depends_on:
       dex:
         condition: service_healthy
-  edge:
     ports: ['127.0.0.1::80']
     image: ghcr.io/blakearoberts/visage-nginx:next
     build:
@@ -28,7 +22,9 @@ services:
       dockerfile: packages/visage-nginx/Dockerfile
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
-    secrets: [VISAGE_DEX_APP_CLIENT_SECRET]
+    secrets: [VISAGE_DEX_APP_CLIENT_SECRET, VISAGE_COOKIE_SECRET]
 secrets:
   VISAGE_DEX_APP_CLIENT_SECRET:
     environment: VISAGE_TEST_SECRET
+  VISAGE_COOKIE_SECRET:
+    environment: VISAGE_COOKIE_SECRET

@@ -42,25 +42,19 @@ jobs:
       - name: Prepare package
         env:
           NEXT_VERSION: ${{ inputs.next-version }}
+          NGINX_IMAGE: ghcr.io/${{ github.repository_owner }}/visage-nginx:${{ inputs.next-version }}
           STABLE_RELEASE: ${{ inputs.stable-release }}
         run: |
           set -euo pipefail
 
-          rm -rf package-publish package-work
-          mkdir -p package-publish
-
-          if [[ "$STABLE_RELEASE" == "false" ]]; then
-            mkdir -p package-work
-            tar -xzf *.tgz -C package-work
-            (
-              cd package-work/package
-              npm version "$NEXT_VERSION" --no-git-tag-version --ignore-scripts --allow-same-version
-            )
-            npm pack ./package-work/package --pack-destination package-publish --ignore-scripts
+          tar -xzf ./*.tgz
+          cd package
+          if [[ "$STABLE_RELEASE" == "true" ]]; then
+            yq -i '.services.nginx.image = strenv(NGINX_IMAGE)' docker-compose.images.yml
           else
-            cp *.tgz package-publish/
+            npm version "$NEXT_VERSION" --no-git-tag-version --ignore-scripts --allow-same-version
           fi
 
       - env:
           NPM_DIST_TAG: ${{ inputs.stable-release && 'latest' || 'next' }}
-        run: npm publish ./package-publish/*.tgz --access public --tag "$NPM_DIST_TAG" --provenance
+        run: npm publish ./package --ignore-scripts --access public --tag "$NPM_DIST_TAG" --provenance

@@ -34,8 +34,8 @@ existing release flow, not to replace it.
 6. After the user confirms the pull request was merged, watch `CI` on the exact
    `main` merge commit.
 7. Watch the downstream `Publish` workflow for that same merge commit.
-8. Verify npm, git tag, and GitHub release artifacts all identify the stable
-   version.
+8. Verify the npm package, NGINX image, Git tag, and GitHub release all identify
+   the same stable version.
 
 Stop at the release pull request until the user confirms it was merged. Do not
 merge it yourself.
@@ -152,6 +152,9 @@ Verify all stable artifacts identify the same version:
 ```sh
 npm view "@blakearoberts/visage@${VERSION}" version
 npm view @blakearoberts/visage dist-tags.latest
+tarball="$(npm view "@blakearoberts/visage@${VERSION}" dist.tarball)"
+curl -fsSL "$tarball" | tar -xzOf - package/docker-compose.images.yml
+docker buildx imagetools inspect "ghcr.io/blakearoberts/visage-nginx:${VERSION}"
 git fetch origin --tags --prune
 git ls-remote --tags origin "v${VERSION}"
 gh release view "v${VERSION}" --json tagName,targetCommitish,url,isPrerelease
@@ -161,6 +164,7 @@ Required success state:
 
 - npm package version is `${VERSION}`
 - npm `latest` dist-tag points to `${VERSION}`
+- the package pins `services.nginx.image` to `${VERSION}`
 - git tag `v${VERSION}` exists on origin
 - GitHub release `v${VERSION}` exists and is not a prerelease
 - the `main` merge commit, tag, GitHub release, npm package version, and npm

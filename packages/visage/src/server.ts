@@ -16,7 +16,6 @@ import {
   writeComposeConfig,
   writeDexConfig,
   writeNginxAssets,
-  writeOauth2ProxyConfig,
 } from './render/index.ts';
 import type { VisageOptions } from './types.ts';
 
@@ -99,7 +98,6 @@ export async function startVisageServer(
     writeDexConfig(config);
   }
   writeNginxAssets(config);
-  writeOauth2ProxyConfig(config);
 
   return startCompose(config);
 }

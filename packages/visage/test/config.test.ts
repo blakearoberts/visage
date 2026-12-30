@@ -88,7 +88,6 @@ test('resolveConfig preserves network modes without network memberships', (t) =>
     offline: 'none',
     sidecar: 'service:nginx',
     dex: 'service:nginx',
-    oauth2_proxy: 'service:nginx',
     vite_loopback: 'host',
   })) {
     assert.equal(config.services[name].networks, undefined);
@@ -101,7 +100,7 @@ test('resolveConfig enables the managed OpenTelemetry Collector', (t) => {
 
   assert.equal(config.telemetry, true);
   assert.deepEqual(config.services.nginx.depends_on, ['otelcol']);
-  for (const name of ['nginx', 'oauth2_proxy', 'dex', 'otelcol']) {
+  for (const name of ['nginx', 'dex', 'otelcol']) {
     assert.deepEqual(config.services[name].logging, {
       driver: 'fluentd',
       options: {
@@ -153,7 +152,6 @@ test('resolveConfig defaults to read-only filesystems unless secrets are require
   assert.equal(config.services.vite_loopback.read_only, true);
   assert.equal(config.services.dex.read_only, false);
   assert.equal(config.services.nginx.read_only, false);
-  assert.equal(config.services.oauth2_proxy.read_only, false);
 });
 
 test('resolveConfig adds custom secrets without replacing generated secrets', (t) => {
@@ -163,9 +161,6 @@ test('resolveConfig adds custom secrets without replacing generated secrets', (t
       api: { image: 'example/api', secrets: ['API_TOKEN'] },
       dex: { secrets: ['DEX_TOKEN'] },
       nginx: { secrets: ['NGINX_TOKEN'] },
-      oauth2_proxy: {
-        secrets: ['PROXY_TOKEN'],
-      },
     },
   });
   assert.deepEqual(config.services.api.secrets, ['API_TOKEN']);
@@ -178,12 +173,8 @@ test('resolveConfig adds custom secrets without replacing generated secrets', (t
   assert.deepEqual(config.services.nginx.secrets, [
     'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
     'VISAGE_EDGE_KEY',
+    'VISAGE_COOKIE_SECRET',
     'NGINX_TOKEN',
-  ]);
-  assert.deepEqual(config.services.oauth2_proxy.secrets, [
-    'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
-    'OAUTH2_PROXY_COOKIE_SECRET',
-    'PROXY_TOKEN',
   ]);
 });
 
@@ -419,7 +410,7 @@ test('resolveConfig rejects remotes sharing a service name even when its upstrea
 });
 
 test('resolveConfig rejects collisions with built-in services and remotes', (t) => {
-  for (const name of ['dex', 'oauth2_proxy', 'nginx', 'otelcol']) {
+  for (const name of ['dex', 'nginx', 'otelcol']) {
     assert.throws(
       () =>
         resolveForTest(t, {
@@ -483,7 +474,6 @@ test('resolveConfig preserves built-in routes when only the port changes', (t) =
   const { config } = resolveForTest(t, {
     services: {
       dex: { upstream: { port: 5558 } },
-      oauth2_proxy: { upstream: { port: 4182 } },
     },
   });
   const dex = config.services.dex.upstream;
@@ -495,15 +485,10 @@ test('resolveConfig preserves built-in routes when only the port changes', (t) =
     '= /token',
     '= /userinfo',
   ]);
-  const proxy = config.services.oauth2_proxy.upstream;
-  assert.ok(proxy);
-  assert.equal(proxy.host, '127.0.0.1');
-  assert.equal(proxy.port, 4182);
-  assert.deepEqual(proxy.locations, {});
 });
 
 test('resolveConfig uses service upstream configuration for custom and built-in services', (t) => {
-  for (const name of ['api', 'dex', 'oauth2_proxy']) {
+  for (const name of ['api', 'dex']) {
     const { config } = resolveForTest(t, {
       services: {
         [name]: {
@@ -641,7 +626,7 @@ test('resolveConfig gives the application root its identity and WebSocket defaul
   assert.equal(root.ws, true);
   assert.equal(root.headers.Authorization, '""');
   assert.equal(root.headers.Host, 'app.local.test:9443');
-  assert.equal(root.headers['X-Auth-Request-User'], '$visage_user');
+  assert.equal(root.headers['X-Auth-Request-User'], '$visage_claim_sub');
   assert.equal(root.headers['X-Auth-Request-Email'], '""');
   assert.equal(root.headers[VisageEdgeKeyHeader], '$edge_key');
   assert.equal(root.headers.Upgrade, '$http_upgrade');
@@ -801,9 +786,6 @@ test('resolveConfig supports external IdP upstreams', (t) => {
   assert.deepEqual(config.services.nginx.extra_hosts, [
     'host.docker.internal:host-gateway',
   ]);
-  assert.equal(config.services.oauth2_proxy.depends_on, undefined);
-  assert.equal(config.services.oauth2_proxy.extra_hosts, undefined);
-  assert.equal(config.services.oauth2_proxy.network_mode, 'service:nginx');
   assert.equal(config.remotes.idp.host, 'idp.localhost');
   assert.equal(config.remotes.idp.scheme, 'http');
   assert.equal(config.remotes.idp.port, 5557);
@@ -886,13 +868,6 @@ test('resolveConfig preserves managed service defaults for partial service overr
     'ghcr.io/blakearoberts/visage-nginx:next',
   );
   assert.equal(config.files.nginx, './nginx');
-  assert.deepEqual(config.services.oauth2_proxy.command, [
-    '--config',
-    '/etc/oauth2-proxy/config.toml',
-  ]);
-  assert.equal(config.services.oauth2_proxy.depends_on, undefined);
-  assert.equal(config.services.oauth2_proxy.extra_hosts, undefined);
-  assert.equal(config.services.oauth2_proxy.network_mode, 'service:nginx');
   assert.equal(config.services.otelcol.network_mode, undefined);
   assert.equal(config.services.otelcol.depends_on, undefined);
   assert.equal(config.telemetry, true);
@@ -1235,8 +1210,8 @@ test('resolveConfig uses the custom Dex host for authorization and logout and lo
     config.app.client.redirectUris[0],
     'https://app.local.test:9443/session/callback',
   );
-  assert.equal(config.app.cookie.cookie_name, '__Host-sess');
-  assert.equal(config.app.cookie.cookie_domains, undefined);
+  assert.equal(config.app.cookie.name, '__Host-sess');
+  assert.equal(config.app.cookie.domain, undefined);
   assert.ok(config.services.dex.upstream);
   assert.deepEqual(Object.keys(config.services.dex.upstream.locations), [
     '/',
@@ -1474,10 +1449,9 @@ test('resolveOptions applies public defaults', () => {
   assert.equal(options.services.otelcol, undefined);
   assert.equal(options.remotes.otelcol, undefined);
   assert.deepEqual(options.cookie, {
-    cookie_name: '__Host-sess',
-    cookie_expire: '720h',
-    cookie_refresh: '30s',
-    cookie_path: '/',
+    name: '__Host-sess',
+    expire: 2592000,
+    path: '/',
   });
   assert.deepEqual(options.dex, {
     expiry: {
@@ -1509,28 +1483,25 @@ test('resolveOptions applies public defaults', () => {
   });
 });
 
-test('resolveOptions prefixes cookie names only without configured domains', () => {
+test('resolveOptions prefixes cookie names only without a configured domain', () => {
   for (const [cookie, name] of [
     [{ name: 'custom' }, '__Host-custom'],
     [{ name: 'custom', path: '/' }, '__Host-custom'],
-    [{ name: 'custom', domains: [] }, '__Host-custom'],
-    [{ name: 'custom', domains: ['.local.test'] }, 'custom'],
+    [{ name: 'custom', domain: 'local.test' }, 'custom'],
     [{ name: '__Host-custom' }, '__Host-custom'],
   ] as const) {
     const options = resolveOptions({ cookie });
-    assert.equal(options.cookie.cookie_name, name);
-    assert.equal(options.cookie.cookie_path, '/');
+    assert.equal(options.cookie.name, name);
+    assert.equal(options.cookie.path, '/');
   }
 });
 
 test('resolveOptions avoids automatic host prefixes for scoped cookie paths', () => {
-  for (const domains of [undefined, []]) {
-    const options = resolveOptions({
-      cookie: { name: 'custom', path: '/app/', domains },
-    });
-    assert.equal(options.cookie.cookie_name, 'custom');
-    assert.equal(options.cookie.cookie_path, '/app/');
-  }
+  const options = resolveOptions({
+    cookie: { name: 'custom', path: '/app/' },
+  });
+  assert.equal(options.cookie.name, 'custom');
+  assert.equal(options.cookie.path, '/app/');
 });
 
 test('resolveOptions applies cookie overrides', () => {
@@ -1538,19 +1509,24 @@ test('resolveOptions applies cookie overrides', () => {
     cookie: {
       name: 'custom',
       expire: '30m',
-      refresh: '5m',
-      domains: ['.local.test', 'app.local.test'],
+      domain: 'local.test',
       path: '/app/',
     },
   });
 
   assert.deepEqual(options.cookie, {
-    cookie_name: 'custom',
-    cookie_expire: '30m',
-    cookie_refresh: '5m',
-    cookie_domains: ['.local.test', 'app.local.test'],
-    cookie_path: '/app/',
+    name: 'custom',
+    expire: 1800,
+    domain: 'local.test',
+    path: '/app/',
   });
+});
+
+test('resolveOptions rejects fractional cookie durations', () => {
+  assert.throws(
+    () => resolveOptions({ cookie: { expire: '1.5s' } }),
+    /Invalid session cookie duration/,
+  );
 });
 
 test('resolveOptions applies OAuth2 client overrides', () => {
@@ -1839,13 +1815,9 @@ test('resolveOptions merges base service defaults', () => {
   assert.deepEqual(services.nginx.secrets, [
     'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
     'VISAGE_EDGE_KEY',
-  ]);
-  assert.deepEqual(services.oauth2_proxy.secrets, [
-    'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
-    'OAUTH2_PROXY_COOKIE_SECRET',
+    'VISAGE_COOKIE_SECRET',
   ]);
   assert.deepEqual(services.nginx.depends_on, ['otelcol']);
-  assert.deepEqual(services.oauth2_proxy.depends_on, ['dex']);
   assert.deepEqual(services.otelcol.ports, ['127.0.0.1:24224:24224']);
   assert.equal(services.vite_loopback.network_mode, 'host');
   assert.equal(services.vite_loopback.command, undefined);

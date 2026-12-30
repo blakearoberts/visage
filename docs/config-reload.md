@@ -16,7 +16,6 @@ On config change, rebuild the resolved Visage config and generated files:
 
 - `compose.yaml`
 - `nginx.conf`
-- `oauth2-proxy.toml`
 - `dex.yaml`, when using managed Dex
 
 Then restart/recreate the managed Compose project using the current startup
@@ -28,14 +27,12 @@ After each config change, compare the rendered outputs with the previous render
 and apply the smallest safe action:
 
 - `nginx.conf` changed: write the file, run `nginx -t`, then reload NGINX.
-- `oauth2-proxy.toml` changed: restart `oauth2_proxy`.
 - `dex.yaml` changed: restart `dex`.
 - `compose.yaml` service shape changed: run
   `docker compose up --force-recreate`.
 
-NGINX supports in-process config reload. OAuth2 Proxy and Dex do not support
-general config hot-reload for the files Visage generates, so those services
-should be restarted when their generated config changes.
+NGINX supports in-process config reload. Restart Dex when its generated
+configuration changes.
 
 ## Stage 3: Granular Targeted Reloads
 

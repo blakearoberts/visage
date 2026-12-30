@@ -368,4 +368,19 @@ describe('session', () => {
     await getSession(request as Context);
     assert.equal(fetch.mock.callCount(), 1);
   });
+
+  /** @see [Requirement 76](../README.md#req-76) */
+  test('without a refresh token the session lasts until access token expiry', async (t) => {
+    const now = t.mock.method(Date, 'now', () => 0);
+    const credential = { id_token: token({}), access_token: token({ exp: 1 }) };
+    const request: Partial<Context> = { credential, variables: {} };
+
+    assert.equal(
+      (await getSession(request as Context))?.credential,
+      credential,
+    );
+
+    now.mock.mockImplementation(() => 1000);
+    assert.equal(await getSession(request as Context), undefined);
+  });
 });

@@ -27,8 +27,7 @@ The CSRF policy is, for any cookie-authenticated request:
 
 The following table demonstrates when a request presenting valid and complete
 `Sec-Fetch-*` headers is permitted. If the headers exist, but do not match any
-row, the request is denied; NGINX returns 403; and, the request does not reach
-oauth2-proxy or any upstream server.
+row, NGINX returns 403 without forwarding the request upstream.
 
 | `Sec-Fetch-Site` | `Sec-Fetch-Mode` | `Sec-Fetch-Dest` | Method |
 | ---------------- | ---------------- | ---------------- | ------ |
@@ -41,8 +40,7 @@ oauth2-proxy or any upstream server.
 
 The following table demonstrates when a request without valid and complete
 `Sec-Fetch-*` headers is permitted. If a request's details do not match any row,
-the request is denied; NGINX returns 403; and, the request does not reach
-oauth2-proxy or any upstream server.
+NGINX returns 403 without forwarding the request upstream.
 
 | Method    | Origin | Referer |
 | --------- | ------ | ------- |

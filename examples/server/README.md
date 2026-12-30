@@ -6,14 +6,12 @@
 flowchart LR
   Browser
   NGINX
-  Oauth2-Proxy
   Vite
   Dex
   Whoami
 
   Browser --> NGINX
-  NGINX --> Oauth2-Proxy
-  Oauth2-Proxy --> Dex
+  NGINX --> Dex
   NGINX --> Vite
   NGINX --> Whoami
 ```

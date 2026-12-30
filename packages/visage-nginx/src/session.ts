@@ -72,9 +72,9 @@ export async function getSession(ctx: Context): Promise<Session | undefined> {
       'base64url',
     ).toString(),
   ).exp;
-  if (exp - 30 <= Date.now() / 1000) {
-    return refresh(ctx);
-  }
+  const now = Date.now() / 1000;
+  if (ctx.credential.refresh_token && exp - 30 <= now) return refresh(ctx);
+  if (exp <= now) return;
 
   return {
     claims:

@@ -33,7 +33,7 @@ test('startCompose reuses generated secrets and honors environment overrides', a
       process.env.VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET,
     VISAGE_IDP_LOCALHOST_WORKER_CLIENT_SECRET:
       process.env.VISAGE_IDP_LOCALHOST_WORKER_CLIENT_SECRET,
-    OAUTH2_PROXY_COOKIE_SECRET: process.env.OAUTH2_PROXY_COOKIE_SECRET,
+    VISAGE_COOKIE_SECRET: process.env.VISAGE_COOKIE_SECRET,
     VISAGE_EDGE_KEY: process.env.VISAGE_EDGE_KEY,
   };
   for (const name of Object.keys(previousSecrets)) delete process.env[name];
@@ -64,15 +64,15 @@ test('startCompose reuses generated secrets and honors environment overrides', a
     startCompose(config);
 
     const [first, second] = environments;
-    assert.ok(config.secrets.OAUTH2_PROXY_COOKIE_SECRET);
     assert.equal(
-      first?.OAUTH2_PROXY_COOKIE_SECRET,
-      config.secrets.OAUTH2_PROXY_COOKIE_SECRET,
+      Buffer.from(config.secrets.VISAGE_COOKIE_SECRET, 'base64url').length,
+      32,
     );
     assert.equal(
-      second?.OAUTH2_PROXY_COOKIE_SECRET,
-      first?.OAUTH2_PROXY_COOKIE_SECRET,
+      first?.VISAGE_COOKIE_SECRET,
+      config.secrets.VISAGE_COOKIE_SECRET,
     );
+    assert.equal(second?.VISAGE_COOKIE_SECRET, first?.VISAGE_COOKIE_SECRET);
     assert.equal(first?.VISAGE_EDGE_KEY, config.secrets.VISAGE_EDGE_KEY);
     assert.equal(second?.VISAGE_EDGE_KEY, config.secrets.VISAGE_EDGE_KEY);
     assert.equal(

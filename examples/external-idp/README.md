@@ -1,22 +1,16 @@
 # External IdP Example
 
-This example configures a public OIDC client with the issuer of an external Dex
-instance. OAuth2 Proxy fetches `/.well-known/openid-configuration` from that
-issuer to discover the authorization, token, and signing-key endpoints.
+This example connects a public OIDC client to Dex running in a separate Compose
+project. From this directory, run `npm run start:idp` before `npm run dev`.
+After stopping the app, run `npm run stop:idp` to stop Dex.
 
 ```mermaid
 flowchart LR
-  Browser
-  NGINX
-  Oauth2-Proxy
-  Vite
-  IdP["External IdP (Dex)"]
-  Whoami
-
-  Browser --> NGINX
-  NGINX --> Oauth2-Proxy
-  Oauth2-Proxy --> IdP
-  NGINX --> Vite
-  NGINX --> Whoami
-  NGINX --> IdP
+  browser(["Browser"]) --> idp["External IdP (Dex)"]
+  subgraph Visage
+    NGINX --> Whoami
+  end
+  browser --> NGINX
+  NGINX --> idp
+  NGINX ---> Vite
 ```

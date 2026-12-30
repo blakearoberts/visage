@@ -19,11 +19,10 @@ import type {
 } from './types.ts';
 
 type ResolvedCookiePolicy = {
-  readonly cookie_name: string;
-  readonly cookie_expire: string;
-  readonly cookie_refresh: string;
-  readonly cookie_domains?: readonly string[];
-  readonly cookie_path: string;
+  readonly name: string;
+  readonly expire: number;
+  readonly domain?: string;
+  readonly path: string;
 };
 
 type ResolvedClient = {
@@ -127,7 +126,6 @@ export type VisageConfig = {
   readonly files: {
     readonly compose: string;
     readonly dex: string;
-    readonly oauth2Proxy: string;
     readonly nginx: string;
   };
 
@@ -159,7 +157,7 @@ const BaseAppUpstream = {
   prefix: '',
   headers: {
     [VisageEdgeKeyHeader]: '$edge_key',
-    'X-Auth-Request-User': '$visage_user',
+    'X-Auth-Request-User': '$visage_claim_sub',
   },
   auth: { enabled: true, forward: false },
   csrf: true,
@@ -235,7 +233,7 @@ const BaseServiceDex = {
 
 const BaseServiceNginx = {
   client: { redirectUri: undefined, postLogoutRedirectUri: undefined },
-  secrets: ['VISAGE_EDGE_KEY'],
+  secrets: ['VISAGE_EDGE_KEY', 'VISAGE_COOKIE_SECRET'],
   image: DockerImages.nginx.image,
   extra_hosts: ['host.docker.internal:host-gateway'],
   restart: 'always',
@@ -253,28 +251,6 @@ const BaseServiceNginx = {
     },
     '/etc/nginx/http.d': { mode: 0o1777 },
     '/var/cache/nginx': { mode: 0o1777 },
-  },
-} as const satisfies VisageService;
-
-const BaseServiceOAuth2Proxy = {
-  client: { redirectUri: undefined, postLogoutRedirectUri: undefined },
-  secrets: ['OAUTH2_PROXY_COOKIE_SECRET'],
-  image: DockerImages.oauth2_proxy.image,
-  command: ['--config', '/etc/oauth2-proxy/config.toml'],
-  mounts: {
-    '/etc/oauth2-proxy/config.toml': {
-      bind: '.visage/oauth2-proxy.toml',
-      read_only: true,
-    },
-  },
-  network_mode: 'service:nginx',
-  restart: 'always',
-  upstream: {
-    host: '127.0.0.1',
-    scheme: 'http',
-    port: 4180,
-    prefix: '',
-    locations: false,
   },
 } as const satisfies VisageService;
 
@@ -346,7 +322,6 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
       ...options.services,
       ...(dex && { dex: resolveDexService(options) }),
       nginx: resolveNginxService(options, port),
-      oauth2_proxy: resolveOAuth2ProxyService(options, dex),
       ...(fluentd !== undefined && {
         otelcol: resolveOTelCollectorService(options, fluentd),
       }),
@@ -462,7 +437,7 @@ export function resolveOptions(options: VisageOptions): ResolvedVisageOptions {
     client,
     secrets: {
       VISAGE_EDGE_KEY: randomBytes(32).toString('base64url'),
-      OAUTH2_PROXY_COOKIE_SECRET: randomBytes(32).toString('base64url'),
+      VISAGE_COOKIE_SECRET: randomBytes(32).toString('base64url'),
       ...secrets,
     },
     telemetry: fluentd === undefined ? false : { fluentd },
@@ -555,29 +530,6 @@ function resolveNginxService(options: VisageOptions, port: number) {
       ...BaseServiceNginx.extra_hosts,
       ...(nginx.extra_hosts ?? []),
     ],
-  } satisfies VisageService;
-}
-
-function resolveOAuth2ProxyService(
-  options: VisageOptions,
-  dex: ResolvedVisageOptions['dex'],
-) {
-  const oauth2Proxy = options.services?.oauth2_proxy ?? {};
-  return {
-    ...BaseServiceOAuth2Proxy,
-    ...oauth2Proxy,
-    ...(dex && {
-      depends_on: ['dex', ...(oauth2Proxy.depends_on ?? [])],
-    }),
-    mounts: { ...BaseServiceOAuth2Proxy.mounts, ...oauth2Proxy.mounts },
-    secrets: [
-      ...BaseServiceOAuth2Proxy.secrets,
-      ...(oauth2Proxy.secrets ?? []),
-    ],
-    upstream: oauth2Proxy.upstream !== false && {
-      ...BaseServiceOAuth2Proxy.upstream,
-      ...oauth2Proxy.upstream,
-    },
   } satisfies VisageService;
 }
 
@@ -727,22 +679,40 @@ function resolveClients(
   return { secrets, clients };
 }
 
+function seconds(duration: string) {
+  if (duration === '0') return 0;
+  const units: Record<string, number> = {
+    ms: 1,
+    s: 1000,
+    m: 60000,
+    h: 3600000,
+  };
+  const part = /(\d+)(ms|s|m|h)/y;
+  let total = 0;
+  while (part.lastIndex < duration.length) {
+    const match = part.exec(duration);
+    if (!match) throw new Error('Invalid session cookie duration');
+    total += Number(match[1]) * units[match[2]];
+  }
+  if (!duration || !Number.isSafeInteger(total)) {
+    throw new Error('Invalid session cookie duration');
+  }
+  return Math.ceil(total / 1000);
+}
+
 function resolveCookiePolicy({ cookie = {} }: VisageOptions) {
   const cookieName = cookie.name ?? 'sess';
   const cookiePath = cookie.path ?? '/';
   return {
-    cookie_expire: '720h',
-    cookie_refresh: '30s',
-    cookie_path: cookiePath,
-    cookie_name:
-      !cookie.domains?.length && cookiePath === '/'
+    expire: seconds(cookie.expire ?? '720h'),
+    path: cookiePath,
+    name:
+      !cookie.domain && cookiePath === '/'
         ? cookieName.startsWith('__Host-')
           ? cookieName
           : `__Host-${cookieName}`
         : cookieName,
-    ...(cookie.expire === undefined ? {} : { cookie_expire: cookie.expire }),
-    ...(cookie.refresh === undefined ? {} : { cookie_refresh: cookie.refresh }),
-    ...(cookie.domains === undefined ? {} : { cookie_domains: cookie.domains }),
+    ...(cookie.domain === undefined ? {} : { domain: cookie.domain }),
   } satisfies ResolvedCookiePolicy;
 }
 
@@ -789,7 +759,7 @@ export function resolveConfig(options: ConfigOptions): VisageConfig {
           ...BaseAppUpstream.headers,
           Host: new URL(`https://${options.host}:${options.port}`).host,
           ...(options.scopes.includes('email')
-            ? { 'X-Auth-Request-Email': '$visage_email' }
+            ? { 'X-Auth-Request-Email': '$visage_claim_email' }
             : {}),
         },
       },
@@ -805,7 +775,6 @@ export function resolveConfig(options: ConfigOptions): VisageConfig {
     files: {
       compose: './compose.yaml',
       dex: './dex.yaml',
-      oauth2Proxy: './oauth2-proxy.toml',
       nginx: './nginx',
     },
     app,

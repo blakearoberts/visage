@@ -22,20 +22,17 @@ export type VisageOptions = {
    * @defaultValue `9001`
    */
   readonly port?: number;
-  /**
-   * OAuth2 Proxy session cookie settings for name, browser scope, lifetime, and
-   * refresh timing.
-   */
+  /** Session cookie name, browser scope, and lifetime. */
   readonly cookie?: VisageCookiePolicy;
   /**
-   * Scopes requested by OAuth2 Proxy during browser sign-in.
+   * Scopes requested by NGINX during browser sign-in.
    *
    * @defaultValue `['openid', 'offline_access']`
    */
   readonly scopes?: readonly string[];
   readonly dex?: VisageDexOptions;
   /**
-   * OIDC client settings shared by Dex or an external IdP and OAuth2 Proxy.
+   * OIDC client settings shared by Dex or an external IdP and NGINX.
    */
   readonly client?: VisageOIDCClient;
   /** @defaultValue `false` */
@@ -69,14 +66,14 @@ export type VisageMount = { readonly read_only?: boolean } & (
 );
 
 /**
- * Settings for the browser session cookie managed by OAuth2 Proxy.
+ * Settings for the browser session cookie managed by NGINX.
  *
- * OAuth2 Proxy keeps OIDC session state behind this cookie. The cookie expires
+ * NGINX keeps OIDC session state behind this cookie. The cookie expires
  * after its configured lifetime from login or the last successful refresh.
  */
 export type VisageCookiePolicy = {
   /**
-   * Browser session cookie base name. When no domains are configured and the
+   * Browser session cookie base name. When no domain is configured and the
    * path is `/`, Visage adds a `__Host-` prefix making the effective default
    * cookie name `__Host-sess`.
    *
@@ -84,30 +81,20 @@ export type VisageCookiePolicy = {
    */
   readonly name?: string;
   /**
-   * Cookie lifetime from login or the last successful refresh, not an absolute
-   * deadline from the original login. Keep this aligned with the identity provider's
-   * refresh-token lifetime to avoid sessions that can no longer be refreshed.
+   * Cookie lifetime from login or the last successful refresh. Use integer
+   * components with units h, m, s, or ms (e.g. `1h30m`).
    *
    * @defaultValue `'720h'`
    */
   readonly expire?: string;
   /**
-   * Session age after which OAuth2 Proxy attempts refresh using the stored
-   * refresh token, when one is available. If upstreams validate forwarded
-   * bearer tokens, set this below the relevant token lifetime so OAuth2 Proxy
-   * refreshes before forwarding expired token material.
-   *
-   * @defaultValue `'30s'`
-   */
-  readonly refresh?: string;
-  /**
-   * Cookie domains for sharing one session across hostnames. Omit for a
+   * Cookie domain for sharing one session across hostnames. Omit for a
    * host-only cookie.
    */
-  readonly domains?: readonly string[];
+  readonly domain?: string;
   /**
    * Cookie path scope. Keep broad enough for every protected route that should
-   * send the session. Omit for a host-only cookie.
+   * send the session.
    *
    * @defaultValue `'/'`
    */

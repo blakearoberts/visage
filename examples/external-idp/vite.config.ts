@@ -8,17 +8,22 @@ export default defineConfig({
     react(),
     visage({
       port: 9002,
-      client: {
-        public: true,
-        issuer: 'http://idp.localhost:5557',
-      },
-      services: {
-        whoami: { image: 'traefik/whoami' },
+      client: { public: true, issuer: 'http://127.0.0.1:5557' },
+      services: { whoami: { image: 'traefik/whoami' } },
 
-        // Note: the following extra_hosts overrides are only required for this
-        // example because the "external" IdP is a container inside docker where
-        // nginx needs to reach it without hitting its own loopback interface.
-        nginx: { extra_hosts: ['idp.localhost:host-gateway'] },
+      // Note: the following remotes.idp override is only required for this
+      // example because the "external" IdP is a local container on the host
+      // where nginx needs to reach the IdP without hitting its loopback.
+      remotes: {
+        idp: {
+          host: 'host.docker.internal',
+          http: `
+            server {
+                listen 127.0.0.1:5557;
+                location / { proxy_pass http://idp; }
+            }
+          `,
+        },
       },
     }),
   ],

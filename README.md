@@ -119,11 +119,9 @@ flowchart LR
   subgraph docker[Docker]
     nginx[NGINX]
     services([Services])
-    Oauth2-Proxy
     idp(["IdP (Dex)"])
 
     nginx -.-> idp
-    nginx -.-> Oauth2-Proxy -.-> idp
     nginx --> services
   end
 
@@ -152,8 +150,7 @@ configured upstreams.
 Please report suspected vulnerabilities through GitHub private vulnerability
 reporting as described in [Security Policy](SECURITY.md).
 
-Do not treat the managed Dex and OAuth2 Proxy defaults as production auth
-infrastructure.
+Do not treat the defaults as production auth infrastructure.
 
 Visage's CSRF policy is the edge CSRF control for cookie-backed locations.
 Application CSRF tokens are not required for ordinary same-origin SPA mutations

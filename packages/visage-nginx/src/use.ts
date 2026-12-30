@@ -6,12 +6,9 @@ function commit(ctx: Context) {
     if (key in vars) vars[key] = value ?? '';
   }
 
-  put('visage_user', ctx.user);
-  put('visage_email', ctx.email);
-  put('visage_preferred_username', ctx.preferred_username);
-  put('visage_groups', ctx.groups);
-  put('visage_session_cookie', ctx.session_cookie);
-  put('visage_sign_out_redirect', ctx.sign_out_redirect);
+  for (const [name, value] of Object.entries(ctx.claims ?? {})) {
+    put(`visage_claim_${name}`, String(value));
+  }
 
   const { credential: { access_token, id_token } = {} } = ctx;
   const forward = ctx.variables.visage_forward;

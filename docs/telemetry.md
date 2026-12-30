@@ -1,21 +1,18 @@
 # Telemetry
 
-Visage provides opt-in telemetry collection for its managed NGINX and OAuth2
-Proxy services. Set `telemetry: {}` to run the managed OpenTelemetry Collector.
+Visage provides opt-in telemetry collection for its managed NGINX service. Set
+`telemetry: {}` to run the managed OpenTelemetry Collector.
 
 ```mermaid
 flowchart LR
   subgraph network["shared Docker network"]
-    NGINX --> OAuth2-Proxy
     NGINX -.->|forwards telemetry| otelcol
     NGINX -..->|exports spans| otelcol
-    otelcol -.->|scrapes metrics| OAuth2-Proxy
   end
 
   browser([Browser]) --> NGINX
   NGINX --> idp([Dex])
   NGINX ---> vite([Vite])
-  OAuth2-Proxy --> idp
 
   host([host.docker.internal:4317])
   otelcol[OpenTelemetry Collector]
@@ -38,11 +35,8 @@ resource attributes:
 
 ## Metrics
 
-When telemetry is enabled:
-
-- OAuth2 Proxy serves Prometheus metrics at `nginx:4181`.
-- The Collector scrapes OAuth2 Proxy's Prometheus metrics.
-- The Collector converts NGINX spans to explicit bucket histograms.
+When telemetry is enabled, the Collector converts NGINX spans to explicit bucket
+histograms.
 
 ## Logs
 
@@ -54,8 +48,7 @@ When telemetry is enabled:
 
 - Services send logs through Docker's Fluentd driver to the Collector while
   disabling `docker logs` to avoid writing sensitive values to disk.
-- The Collector performs redaction of known sensitive values from NGINX and
-  OAuth2 Proxy.
+- The Collector performs redaction of known sensitive values from NGINX.
 - The Collector exports telemetry via OTLP gRPC to `host.docker.internal:4317`.
 - Services can export telemetry via OTLP gRPC and HTTP to `otelcol:4317` and
   `otelcol:4318`, respectively.

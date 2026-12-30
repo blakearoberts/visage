@@ -1,8 +1,7 @@
 # Local HTTP Mode
 
-Visage currently assumes a local HTTPS origin. That lets the local browser flow
-look like the deployed shape: NGINX terminates TLS, OAuth2 Proxy owns the
-session cookie, and the OIDC redirect URI uses HTTPS.
+Visage currently assumes a local HTTPS origin. NGINX terminates TLS and manages
+the session cookie. The OIDC redirect URI uses HTTPS.
 
 Supporting HTTP mode means allowing Visage to run without local TLS. Visage
 should not download `mkcert`, install a local certificate authority, generate

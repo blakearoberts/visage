@@ -59,11 +59,9 @@ flowchart LR
   subgraph docker[Docker]
     nginx[NGINX]
     services([Services])
-    Oauth2-Proxy
     idp(["IdP (Dex)"])
 
     nginx -.-> idp
-    nginx -.-> Oauth2-Proxy -.-> idp
     nginx --> services
   end
 
@@ -210,8 +208,8 @@ visage({
   remotes: {
     api: {
       headers: {
-        'X-Auth-Request-Groups': '$visage_groups',
-        'X-Auth-Request-Preferred-Username': '$visage_preferred_username',
+        'X-Auth-Request-Groups': '$visage_claim_groups',
+        'X-Auth-Request-Preferred-Username': '$visage_claim_preferred_username',
       },
     },
   },
@@ -260,14 +258,13 @@ Register the application's public `/session/callback` URL with the provider. Use
 `/session/login` to start a session and `/session/logout` to end it.
 
 Set all three of `authorization`, `token`, and `jwks` to skip discovery. If any
-are omitted, OAuth2 Proxy discovers all three from the issuer. Configure
+are omitted, NGINX discovers all three from the issuer. Configure
 `end_session_endpoint` when the provider supports OIDC end-session redirects.
 
-Visage delegates principal admission to the identity provider and configures
-OAuth2 Proxy to accept any non-empty email asserted by that issuer. With managed
-Dex, `dex.users` is the complete eligible user list. With an external IdP, its
-client registration and application-assignment policy must ensure every identity
-that can obtain an OIDC response for the Visage client is intended to access the
+Visage delegates principal admission to the identity provider. With managed Dex,
+`dex.users` is the complete eligible user list. With an external IdP, its client
+registration and application-assignment policy must ensure every identity that
+can obtain an OIDC response for the Visage client is intended to access the
 local application; Visage does not apply an additional email-domain allowlist.
 
 ### Telemetry
@@ -277,7 +274,6 @@ via OTLP/gRPC.
 
 - When enabled, Visage configures:
   - NGINX to export access spans to the Collector;
-  - OAuth2 Proxy Prometheus metrics listener to be scraped by the Collector;
   - Service containers to send stdout/stderr to the Collector;
   - The Collector to accept authenticated OTLP/HTTP signals at `/t/`.
 
@@ -301,7 +297,6 @@ Visage pulls these as needed based on configuration:
 | Service                                                             | Image                                                                                                   |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | [NGINX](https://nginx.org/)                                         | [`visage-nginx`](https://github.com/blakearoberts/visage/pkgs/container/visage-nginx)                   |
-| [OAuth2 Proxy](https://oauth2-proxy.github.io/oauth2-proxy/)        | [`quay.io/oauth2-proxy/oauth2-proxy`](https://quay.io/repository/oauth2-proxy/oauth2-proxy)             |
 | [Dex](https://dexidp.io/)                                           | [`ghcr.io/dexidp/dex`](https://github.com/dexidp/dex/pkgs/container/dex)                                |
 | [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) | [`otel/opentelemetry-collector-contrib`](https://hub.docker.com/r/otel/opentelemetry-collector-contrib) |
 | [Socat](https://www.dest-unreach.org/socat/)                        | [`alpine/socat`](https://hub.docker.com/r/alpine/socat)                                                 |
@@ -318,7 +313,7 @@ configured upstreams.
 Please report suspected vulnerabilities through GitHub private vulnerability
 reporting as described in [Security Policy](../../SECURITY.md).
 
-Do not treat the managed Dex and OAuth2 Proxy defaults as production auth
+Do not treat the managed Dex and NGINX defaults as production auth
 infrastructure.
 
 Visage's CSRF policy is the edge CSRF control for cookie-backed locations.

@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createPublicKey, verify, type webcrypto } from 'node:crypto';
-import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync } from 'node:fs';
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
@@ -12,6 +19,7 @@ describe('sessions and exchange', () => {
     COMPOSE_FILE: 'test-e2e/exchange/compose.yaml',
     COMPOSE_PROJECT_NAME: `visage-nginx-exchange-${process.pid}`,
     VISAGE_TEST_SECRET: 'test-secret',
+    VISAGE_COOKIE_SECRET: Buffer.alloc(32).toString('base64url'),
   };
 
   const connections: string[] = [];
@@ -41,28 +49,15 @@ describe('sessions and exchange', () => {
   let cookieFile: string;
   let keys: (webcrypto.JsonWebKey & { kid: string })[];
 
-  before(() => {
-    temp = mkdtempSync(join(tmpdir(), 'visage-nginx-'));
-    cookieFile = join(temp, 'session');
-
-    const output = join(import.meta.dirname, '..', 'test-results');
-    rmSync(output, { recursive: true, force: true });
-    const results = join(output, env.COMPOSE_PROJECT_NAME);
-    mkdirSync(results, { recursive: true });
-    log = openSync(join(results, 'compose.log'), 'w');
-
-    function hostPort(service: string, port: number) {
-      return execFileSync(
-        'docker',
-        ['compose', 'port', service, String(port)],
-        { env, encoding: 'utf8' },
-      ).trim();
-    }
-
-    execFileSync('docker', ['compose', 'up', '--build', '--detach'], {
+  function hostPort(service: string, port: number) {
+    return execFileSync('docker', ['compose', 'port', service, String(port)], {
       env,
-      stdio: ['ignore', log, log],
-    });
+      encoding: 'utf8',
+    }).trim();
+  }
+
+  function connect() {
+    connections.length = 0;
     connections.push(
       '--connect-to',
       'dex:5556:' + hostPort('dex', 5556),
@@ -77,6 +72,23 @@ describe('sessions and exchange', () => {
       '1',
       edge + '/session/login',
     );
+  }
+
+  before(() => {
+    temp = mkdtempSync(join(tmpdir(), 'visage-nginx-'));
+    cookieFile = join(temp, 'session');
+
+    const output = join(import.meta.dirname, '..', 'test-results');
+    rmSync(output, { recursive: true, force: true });
+    const results = join(output, env.COMPOSE_PROJECT_NAME);
+    mkdirSync(results, { recursive: true });
+    log = openSync(join(results, 'compose.log'), 'w');
+
+    execFileSync('docker', ['compose', 'up', '--build', '--detach'], {
+      env,
+      stdio: ['ignore', log, log],
+    });
+    connect();
     ({ keys } = JSON.parse(curl(issuer + '/keys')));
   });
 
@@ -115,22 +127,19 @@ describe('sessions and exchange', () => {
     );
   });
 
-  function claims(path: string) {
-    const output = curl(
+  function profile() {
+    return curl(
       '--cookie',
-      cookieFile,
-      '--cookie-jar',
       cookieFile,
       '--header',
       'Authorization: Bearer unrelated',
       '--header',
       'X-Auth-Request-User: unrelated',
-      edge + path,
+      edge + '/profile',
     );
-    const [authorization, user, email] = output.trimEnd().split('\n');
-    assert.ok(user && user !== 'unrelated');
-    assert.equal(email, 'kilgore@kilgore.trout');
-    assert.match(authorization, /^Bearer /i);
+  }
+
+  function claims(authorization: string) {
     const [header, payload, signature] = authorization.slice(7).split('.');
     const { kid, alg } = JSON.parse(
       Buffer.from(header, 'base64url').toString(),
@@ -150,47 +159,67 @@ describe('sessions and exchange', () => {
     const token = JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
       iss: string;
       aud: string | string[];
-      azp?: string;
+      sub: string;
     };
     assert.equal(token.iss, issuer);
     return token;
   }
 
+  /** @see [Requirement 64](../README.md#req-64) */
   test('forwards the session ID token and identity', () => {
-    assert.equal(claims('/profile').aud, edge);
+    const [authorization, user, email] = profile().split('\n');
+    const token = claims(authorization);
+    assert.equal(token.aud, edge);
+    assert.equal(user, token.sub);
+    assert.equal(email, '');
   });
 
+  /**
+   * @see [Requirement 80](../README.md#req-80)
+   * @see [Requirement 81](../README.md#req-81)
+   */
   test('exchanges for the audience of the routed upstream', () => {
     for (const [path, audience] of [
       ['/resource/nested', 'http://resource'],
       ['/exchange/monthly', 'http://exchange'],
     ]) {
-      const token = claims(path);
+      const [authorization] = curl('--cookie', cookieFile, edge + path).split(
+        '\n',
+      );
+      const token = claims(authorization);
       assert.deepEqual([...token.aud].sort(), [edge, audience].sort());
-      assert.equal(token.azp, edge);
     }
   });
 
+  /** @see [Requirement 23](../README.md#req-23) */
+  test('retains a session across an edge restart', () => {
+    const first = profile();
+    execFileSync('docker', ['compose', 'restart', 'edge'], {
+      env,
+      stdio: ['ignore', log, log],
+    });
+    connect();
+    assert.equal(profile(), first);
+  });
+
+  /**
+   * @see [Requirement 62](../README.md#req-62)
+   * @see [Requirement 59](../README.md#req-59)
+   */
   test('sign-out clears the authenticated session', () => {
-    curl(
+    assert.match(readFileSync(cookieFile, 'utf8'), /\t__Host-sess\t/);
+    const redirect = curl(
       '--cookie',
       cookieFile,
       '--cookie-jar',
       cookieFile,
+      '--output',
+      '/dev/null',
+      '--write-out',
+      '%{redirect_url}',
       edge + '/session/logout',
     );
-    assert.equal(
-      curl(
-        '--cookie',
-        cookieFile,
-        '--no-fail',
-        '--output',
-        '/dev/null',
-        '--write-out',
-        '%{http_code}',
-        edge + '/profile',
-      ),
-      '401',
-    );
+    assert.equal(redirect, edge + '/');
+    assert.doesNotMatch(readFileSync(cookieFile, 'utf8'), /\t__Host-sess\t/);
   });
 });

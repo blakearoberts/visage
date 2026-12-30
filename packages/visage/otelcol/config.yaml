@@ -7,13 +7,6 @@ receivers:
         endpoint: 0.0.0.0:4317
       http:
         endpoint: 0.0.0.0:4318
-  prometheus:
-    config:
-      scrape_configs:
-        - job_name: oauth2-proxy
-          scrape_interval: 10s
-          static_configs:
-            - targets: [nginx:4181]
 
 extensions:
   health_check:
@@ -77,13 +70,6 @@ processors:
         statements:
           - 'replace_pattern(log.body, "(?i)\\b(code|state|id_token_hint|hmac|token|error|error_description)=[^&\\s\"<>]*", "$$1=****") where IsString(log.body)'
           - 'replace_all_patterns(log.attributes, "value", "(?i)\\b(code|state|id_token_hint|hmac|token|error|error_description)=[^&\\s\"<>]*", "$$1=****")'
-      - context: log
-        conditions:
-          - log.attributes["fluent.tag"] != nil and IsMatch(log.attributes["fluent.tag"], "/oauth2_proxy[|]")
-        statements:
-          - 'replace_pattern(log.body, "(?i)\\b(code|state|error|error_description)=[^&\\s\"<>]*", "$$1=****") where IsString(log.body)'
-          - 'replace_all_patterns(log.attributes, "value", "(?i)\\b(code|state|error|error_description)=[^&\\s\"<>]*", "$$1=****")'
-          - 'replace_pattern(log.body, "Error while parsing OAuth2 callback:.*", "Error while parsing OAuth2 callback: ****") where IsString(log.body)'
   transform/container_logs:
     log_statements:
       - context: log
@@ -175,6 +161,7 @@ connectors:
           ]
     dimensions:
       - name: http.request.method
+      - name: http.route
       - name: url.scheme
       - name: error.type
       - name: http.response.status_code
@@ -202,7 +189,7 @@ service:
         [transform/redaction, transform/nginx_http_server_spans, batch]
       exporters: [otlp_grpc, span_metrics]
     metrics:
-      receivers: [otlp, prometheus, span_metrics]
+      receivers: [otlp, span_metrics]
       processors: [batch]
       exporters: [otlp_grpc]
     logs:

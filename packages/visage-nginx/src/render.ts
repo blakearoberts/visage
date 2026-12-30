@@ -41,8 +41,8 @@ export default async function render(ctx: NginxHTTPRequest) {
 
 function respond(r: NginxHTTPRequest, source: string, render: Render) {
   const identity = {
-    user: r.variables.visage_user,
-    email: r.variables.visage_email,
+    user: r.variables.visage_claim_sub,
+    email: r.variables.visage_claim_email,
   };
   const html = source
     .replace('<!--ssr-identity-->', () =>

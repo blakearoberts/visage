@@ -14,7 +14,6 @@ mounted from `otel-lgtm/dashboards` so dashboard edits can be saved to the host.
 The Collector:
 
 - receives NGINX traces, container logs, and browser logs;
-- scrapes OAuth2 Proxy metrics;
 - derives request metrics from NGINX spans;
 - and exports each signal over OTLP to LGTM.
 
@@ -28,10 +27,8 @@ credentials only once while the IdP session remains valid.
 ```mermaid
 flowchart LR
   subgraph network["Visage edge"]
-    NGINX --> Oauth2-Proxy
     NGINX -.->|forwards public telemetry| otelcol
     NGINX -.->|exports access request spans| otelcol
-    otelcol -.->|scrapes metrics| Oauth2-Proxy
   end
   browser([Browser]) --> NGINX
 
@@ -40,6 +37,5 @@ flowchart LR
   NGINX --> vite([Vite])
   NGINX --> grafana([Grafana])
   NGINX -->|login| idp([Dex])
-  Oauth2-Proxy -->|OIDC| idp
   grafana -->|OIDC| idp
 ```

@@ -111,14 +111,12 @@ are policy decisions.
 flowchart LR
   Browser
   NGINX["NGINX<br/>(edge)"]
-  Oauth2Proxy["OAuth2 Proxy<br/>(RP)"]
   Dex["Dex<br/>(IdP)"]
   AppServer["Vite app<br/>(cache key deliverer)"]
   BlobApi["whoami<br/>(example data service)"]
 
   Browser --> NGINX
-  NGINX --> Oauth2Proxy
-  Oauth2Proxy --> Dex
+  NGINX --> Dex
   NGINX --> AppServer
   NGINX --> BlobApi
 ```

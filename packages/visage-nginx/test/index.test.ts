@@ -4,151 +4,90 @@ import { describe, test } from 'node:test';
 import js_access, { type Context } from '../src/index.ts';
 
 describe('js_access', () => {
-  const Variables = (overrides: Partial<NginxVariables> = {}) =>
-    ({
-      oauth2_proxy_origin: 'https://example.org',
-      session_cookie_name: 'sess',
-      cookie_sess: 'current',
+  /** @see [Requirement 66](../README.md#req-66) */
+  test('skips authentication and exchange when both policies are off', async (t) => {
+    const variables: NginxVariables = {
+      visage_session: 'off',
       visage_exchange: 'off',
-      visage_authorization: '',
-      visage_user: '',
-      visage_email: '',
-      visage_preferred_username: '',
-      visage_groups: '',
-      visage_session_cookie: '',
-      ...overrides,
-    }) as NginxVariables;
-
-  const TestRequestContext = (overrides: Partial<Context> = {}) =>
-    ({
-      variables: Variables(),
-      headersOut: {},
-      return(status) {
-        this.status = status;
-      },
-      ...overrides,
-    }) as Context;
-
-  test('skips authentication and clears outputs when policies are off', async () => {
-    const request = TestRequestContext({
-      variables: Variables({
-        visage_session: 'off',
-        visage_authorization: 'previous',
-        visage_user: 'previous',
-        visage_email: 'previous',
-        visage_preferred_username: 'previous',
-        visage_groups: 'previous',
-        visage_session_cookie: 'previous',
-      }),
-    });
-    await js_access(request);
-
-    assert.equal(request.status, undefined);
-    assert.equal(request.variables.visage_authorization, '');
-    assert.equal(request.variables.visage_user, '');
-    assert.equal(request.variables.visage_email, '');
-    assert.equal(request.variables.visage_preferred_username, '');
-    assert.equal(request.variables.visage_groups, '');
-    assert.equal(request.variables.visage_session_cookie, '');
-  });
-
-  test('accepts a session without optional variables', async (t) => {
-    const variables = {
-      oauth2_proxy_origin: 'https://example.org',
-      session_cookie_name: 'sess',
-      cookie_sess: 'current',
     };
-    const request = TestRequestContext({
-      variables: { ...variables } as NginxVariables,
-    });
-    Object.assign(globalThis, {
-      ngx: {
-        fetch: async () => ({
-          status: 202,
-          headers: new Map([['Authorization', 'Bearer id-token']]),
-        }),
-      },
-    });
-    t.after(() => {
-      Reflect.deleteProperty(globalThis, 'ngx');
-    });
+    const respond = t.mock.fn<Context['return']>();
+    const request: Partial<Context> = { variables, return: respond };
+    await js_access(request as Context);
 
-    await js_access.session(request);
-
-    assert.equal(request.status, undefined);
-    assert.equal(request.credential?.id_token, 'id-token');
-    assert.deepEqual(request.variables, variables);
+    assert.equal(respond.mock.callCount(), 0);
   });
 
-  for (const [forward, cookie, renewed] of [
-    ['id', 'sess=current', false],
-    ['access', 'sess=next', true],
-  ] as const) {
-    test(`publishes the session identity, cookie, and ${forward} token`, async (t) => {
-      const headers = new Map([
-        ['Authorization', 'Bearer id-token'],
-        ['X-Auth-Request-Access-Token', 'access-token'],
-        ['X-Auth-Request-User', 'user'],
-        ['X-Auth-Request-Email', 'user@example.org'],
-        ['X-Auth-Request-Preferred-Username', 'alice'],
-        ['X-Auth-Request-Groups', 'engineering,operations'],
-      ]);
-      if (renewed) headers.set('Set-Cookie', cookie + '; Path=/');
-      Object.assign(globalThis, {
-        ngx: {
-          fetch: async () => ({
-            status: 202,
-            headers: Object.assign(headers, {
-              getAll: (name: string) => [headers.get(name)],
-            }),
-          }),
-        },
-      });
-      t.after(() => {
-        Reflect.deleteProperty(globalThis, 'ngx');
-      });
-      const request = TestRequestContext({
-        variables: Variables({ visage_forward: forward }),
-      });
+  /** @see [Requirement 65](../README.md#req-65) */
+  test('clears stale authorization without credentials', async () => {
+    const variables: NginxVariables = {
+      visage_session: 'off',
+      visage_exchange: 'off',
+      visage_forward: 'id',
+      visage_authorization: 'previous',
+    };
+    await js_access({ variables } as Context);
 
-      await js_access(request);
+    assert.equal(variables.visage_authorization, '');
+  });
 
-      assert.equal(
-        request.variables.visage_authorization,
-        'Bearer ' + forward + '-token',
-      );
-      assert.equal(request.variables.visage_user, 'user');
-      assert.equal(request.variables.visage_email, 'user@example.org');
-      assert.equal(request.variables.visage_preferred_username, 'alice');
-      assert.equal(request.variables.visage_groups, 'engineering,operations');
-      assert.equal(request.variables.visage_session_cookie, cookie);
-    });
-  }
+  /** @see [Requirement 64](../README.md#req-64) */
+  test('publishes declared ID token claims in NGINX variables', async () => {
+    const variables: NginxVariables = {
+      visage_session: 'off',
+      visage_exchange: 'off',
+      visage_claim_sub: '',
+      visage_claim_email: '',
+      visage_claim_exp: '',
+      visage_claim_verified: '',
+      visage_claim_groups: '',
+    };
+    const claims: Context['claims'] = {
+      aud: 'app',
+      exp: 42,
+      iss: 'https://example.org',
+      sub: 'user',
+      email: 'user@example.org',
+      verified: false,
+      undeclared: 'hidden',
+      groups: ['engineering', 'operations'],
+    };
+    await js_access({ variables, claims } as Context);
 
-  for (const [policy, variables, message] of [
-    [
-      'session',
-      { session_cookie_name: '' },
-      'Error: Missing session cookie name',
-    ],
-    [
-      'exchange',
-      { visage_session: 'off', visage_exchange: 'id' },
-      'Error: Missing token exchange configuration',
-    ],
-  ] as const) {
-    test(`returns 502 and logs the ${policy} middleware error`, async (t) => {
-      const error = t.mock.fn<Context['error']>();
-      const request = TestRequestContext({
-        variables: Variables(variables),
-        error,
-      });
+    assert.equal(variables.visage_claim_sub, 'user');
+    assert.equal(variables.visage_claim_email, 'user@example.org');
+    assert.equal(variables.visage_claim_exp, '42');
+    assert.equal(variables.visage_claim_verified, 'false');
+    assert.equal(variables.visage_claim_undeclared, undefined);
+    assert.equal(variables.visage_claim_groups, 'engineering,operations');
+  });
 
-      await js_access(request);
+  /** @see [Requirement 65](../README.md#req-65) */
+  test('forwards the ID token as a bearer credential', async () => {
+    const variables: NginxVariables = {
+      visage_session: 'off',
+      visage_exchange: 'off',
+      visage_forward: 'id',
+      visage_authorization: '',
+    };
+    await js_access({
+      variables,
+      credential: { id_token: 'id-token', access_token: 'access-token' },
+    } as Context);
+    assert.equal(variables.visage_authorization, 'Bearer id-token');
+  });
 
-      assert.deepEqual(error.mock.calls[0]?.arguments, [message]);
-      assert.equal(request.status, 502);
-      assert.equal(request.variables.visage_authorization, '');
-    });
-  }
+  /** @see [Requirement 65](../README.md#req-65) */
+  test('forwards the access token as a bearer credential', async () => {
+    const variables: NginxVariables = {
+      visage_session: 'off',
+      visage_exchange: 'off',
+      visage_forward: 'access',
+      visage_authorization: '',
+    };
+    await js_access({
+      variables,
+      credential: { id_token: 'id-token', access_token: 'access-token' },
+    } as Context);
+    assert.equal(variables.visage_authorization, 'Bearer access-token');
+  });
 });

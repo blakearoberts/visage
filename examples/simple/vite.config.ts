@@ -15,7 +15,7 @@ export default defineConfig({
       },
 
       // The following cookie settings can be used to test session locking.
-      // cookie: { expire: '10s', refresh: '0' },
+      // cookie: { expire: '10s' },
     }),
   ],
 });

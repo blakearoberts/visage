@@ -1,70 +1,99 @@
+import { clearCookie, readCookie } from './cookie.ts';
+import { type Claims, verify } from './jwt.ts';
+import { type Credential, postToken } from './oauth.ts';
+import { getIdentityProvider } from './oidc.ts';
 import type { Context } from './types.ts';
 
-export async function session(ctx: Context, next: () => Promise<void>) {
-  const { session_cookie_name, oauth2_proxy_origin } = ctx.variables;
-  if (!session_cookie_name) throw new Error('Missing session cookie name');
-  if (!oauth2_proxy_origin) throw new Error('Missing OAuth2 Proxy origin');
+type Session = { claims: Claims; refreshed: boolean; credential: Credential };
 
-  const session_cookie = ctx.variables['cookie_' + session_cookie_name];
-  ctx.session_cookie = session_cookie
-    ? `${session_cookie_name}=${session_cookie}`
-    : undefined;
+async function refresh(ctx: Context): Promise<Session | undefined> {
+  if (!ctx.credential?.id_token) throw new Error('Missing ID token');
 
-  const response = await ngx.fetch(oauth2_proxy_origin + '/oauth2/auth', {
-    headers: {
-      ...(ctx.session_cookie && { Cookie: ctx.session_cookie }),
-      'X-Forwarded-Uri': ctx.variables.request_uri,
+  const { session_issuer, session_client_id } = ctx.variables;
+  if (!session_issuer || !session_client_id) {
+    throw new Error('Missing session issuer or client ID');
+  }
+
+  const provider = await getIdentityProvider(session_issuer, ctx.variables);
+  const response = await postToken(
+    {
+      id: session_client_id,
+      secretFile: ctx.variables.session_client_secret_file,
     },
-  });
-
-  if (response.headers.has('Set-Cookie')) {
-    const cookies = response.headers.getAll('Set-Cookie');
-    const renewal = cookies.find((value) =>
-      value.startsWith(session_cookie_name + '='),
-    );
-    if (renewal) ctx.session_cookie = renewal.split(';', 1)[0];
-    ctx.headersOut['Set-Cookie'] = [
-      ...(ctx.headersOut['Set-Cookie'] ?? []),
-      ...cookies,
-    ];
-  }
-
-  if (response.status === 202) {
-    const bearer = response.headers
-      .get('Authorization')
-      ?.match(/^(Bearer) (\S+)$/i);
-    if (!bearer) return ctx.return(502);
-    const [, token_type, id_token] = bearer;
-    ctx.user = response.headers.get('X-Auth-Request-User');
-    ctx.email = response.headers.get('X-Auth-Request-Email');
-    ctx.preferred_username = response.headers.get(
-      'X-Auth-Request-Preferred-Username',
-    );
-    ctx.groups = response.headers.get('X-Auth-Request-Groups');
-    ctx.credential = {
-      token_type,
-      id_token,
-      access_token: response.headers.get('X-Auth-Request-Access-Token'),
-    };
-    return next();
-  }
-
-  const challenge = response.headers.get('WWW-Authenticate');
-  if (challenge) ctx.headersOut['WWW-Authenticate'] = challenge;
-  if (response.status !== 401 && response.status !== 403) {
-    return ctx.return(502);
-  }
-
-  const { request_method, http_sec_fetch_mode, http_sec_fetch_dest } =
-    ctx.variables;
-  const navigation =
-    (request_method === 'GET' || request_method === 'HEAD') &&
-    http_sec_fetch_mode === 'navigate' &&
-    http_sec_fetch_dest === 'document';
-  if (!navigation) return ctx.return(401);
-
-  return ctx.return(
-    302,
-    '/session/login?rd=' + encodeURIComponent(ctx.variables.request_uri ?? '/'),
+    provider.token_endpoint,
+    {
+      grant_type: 'refresh_token',
+      refresh_token: ctx.credential.refresh_token,
+    },
   );
+  if (response.status !== 200 || !response.credential) return;
+
+  const credential = {
+    ...response.credential,
+    id_token: response.credential.id_token ?? ctx.credential.id_token,
+    refresh_token:
+      response.credential.refresh_token ?? ctx.credential.refresh_token,
+  };
+
+  const expected = { iss: session_issuer, aud: session_client_id };
+  await verify(credential.access_token, provider.jwks_uri, expected);
+
+  const previous: Claims = JSON.parse(
+    Buffer.from(ctx.credential.id_token.split('.')[1], 'base64url').toString(),
+  );
+  if (response.credential.id_token === undefined) {
+    return { claims: previous, credential, refreshed: true };
+  }
+
+  const claims = await verify(
+    response.credential.id_token,
+    provider.jwks_uri,
+    expected,
+  );
+  if (claims.sub !== previous.sub) {
+    throw new Error('Session subject changed during refresh');
+  }
+
+  return { claims, credential, refreshed: true };
+}
+
+export async function getSession(ctx: Context): Promise<Session | undefined> {
+  if (
+    !ctx.credential ||
+    !ctx.credential.id_token ||
+    !ctx.credential.access_token
+  ) {
+    return;
+  }
+
+  const exp = JSON.parse(
+    Buffer.from(
+      ctx.credential.access_token.split('.')[1],
+      'base64url',
+    ).toString(),
+  ).exp;
+  const now = Date.now() / 1000;
+  if (ctx.credential.refresh_token && exp - 30 <= now) return refresh(ctx);
+  if (exp <= now) return;
+
+  return {
+    claims:
+      ctx.claims ??
+      JSON.parse(
+        Buffer.from(
+          ctx.credential.id_token.split('.')[1],
+          'base64url',
+        ).toString(),
+      ),
+    credential: ctx.credential,
+    refreshed: false,
+  };
+}
+
+export async function session(ctx: Context, next: () => Promise<void>) {
+  const { session_cookie_name: name } = ctx.variables;
+  if (!name) throw new Error('Missing session cookie name');
+  ctx.credential = await readCookie<Credential>(ctx, name);
+  if (!ctx.credential) clearCookie(ctx, name);
+  return next();
 }

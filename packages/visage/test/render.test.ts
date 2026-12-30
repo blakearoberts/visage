@@ -22,7 +22,6 @@ import {
 import { writeComposeConfig } from '../src/render/compose.ts';
 import { validateDexPassword, writeDexConfig } from '../src/render/dex.ts';
 import { writeNginxAssets } from '../src/render/nginx.ts';
-import { writeOauth2ProxyConfig } from '../src/render/oauth2-proxy.ts';
 import type { VisageOptions } from '../src/types.ts';
 
 function resolvedConfig(
@@ -81,27 +80,6 @@ function upstreamBlock(rendered: string, name: string) {
 function locationCount(rendered: string, path: string) {
   const pattern = new RegExp(`^\\s*location ${path} \\{`, 'gm');
   return rendered.match(pattern)?.length ?? 0;
-}
-
-function parseKeyValueConfig(contents: string) {
-  return Object.fromEntries(
-    contents
-      .trim()
-      .split('\n')
-      .map((line: string) => {
-        const separator = line.indexOf(' = ');
-        assert.notEqual(separator, -1, `expected key/value line: ${line}`);
-
-        const key = line.slice(0, separator);
-        const value = line.slice(separator + 3);
-        if (value.startsWith('"') || value.startsWith('[')) {
-          return [key, JSON.parse(value)];
-        }
-        if (value === 'true') return [key, true];
-        if (value === 'false') return [key, false];
-        return [key, value];
-      }),
-  );
 }
 
 test('validateDexPassword enforces password length without truncation', () => {
@@ -214,14 +192,6 @@ test('writeComposeConfig renders base services and custom services', (t) => {
           },
         },
       },
-      oauth2_proxy: {
-        mounts: {
-          '/etc/oauth2-proxy/extra.yml': {
-            bind: './oauth2-proxy-extra.yml',
-            read_only: true,
-          },
-        },
-      },
       api: {
         image: 'example/api:test',
         command: ['serve'],
@@ -291,6 +261,7 @@ test('writeComposeConfig renders base services and custom services', (t) => {
   assert.deepEqual(compose.services.nginx.secrets, [
     'VISAGE_LOGIN_LOCALHOST_APP_CLIENT_SECRET',
     'VISAGE_EDGE_KEY',
+    'VISAGE_COOKIE_SECRET',
   ]);
   assert.deepEqual(compose.services.nginx.ports, ['127.0.0.1:9443:9443']);
   assert.deepEqual(compose.services.nginx.extra_hosts, [
@@ -322,29 +293,6 @@ test('writeComposeConfig renders base services and custom services', (t) => {
       target: '/etc/nginx/conf.d/extra.conf',
       read_only: true,
     },
-  ]);
-  assert.equal(compose.services.oauth2_proxy.extra_hosts, undefined);
-  assert.deepEqual(compose.services.oauth2_proxy.depends_on, ['dex']);
-  assert.equal(compose.services.oauth2_proxy.network_mode, 'service:nginx');
-  assert.equal(compose.services.oauth2_proxy.networks, undefined);
-  assert.equal(compose.services.oauth2_proxy.restart, 'always');
-  assert.partialDeepStrictEqual(compose.services.oauth2_proxy.volumes, [
-    {
-      type: 'bind',
-      source: join(config.cache, 'oauth2-proxy.toml'),
-      target: '/etc/oauth2-proxy/config.toml',
-      read_only: true,
-    },
-    {
-      type: 'bind',
-      source: join(config.cache, '../oauth2-proxy-extra.yml'),
-      target: '/etc/oauth2-proxy/extra.yml',
-      read_only: true,
-    },
-  ]);
-  assert.deepEqual(compose.services.oauth2_proxy.secrets, [
-    'VISAGE_LOGIN_LOCALHOST_APP_CLIENT_SECRET',
-    'OAUTH2_PROXY_COOKIE_SECRET',
   ]);
   assert.equal(compose.services.vite_loopback.image, DockerImages.socat.image);
   assert.equal(
@@ -410,8 +358,8 @@ test('writeComposeConfig renders base services and custom services', (t) => {
   });
   assert.deepEqual(compose.services.db.networks, ['db', 'backend']);
   assert.deepEqual(compose.secrets, {
-    OAUTH2_PROXY_COOKIE_SECRET: {
-      environment: 'OAUTH2_PROXY_COOKIE_SECRET',
+    VISAGE_COOKIE_SECRET: {
+      environment: 'VISAGE_COOKIE_SECRET',
     },
     VISAGE_EDGE_KEY: {
       environment: 'VISAGE_EDGE_KEY',
@@ -463,7 +411,7 @@ test('writeComposeConfig declares environment-backed secrets used by services', 
       environment: 'VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
     },
     VISAGE_EDGE_KEY: { environment: 'VISAGE_EDGE_KEY' },
-    OAUTH2_PROXY_COOKIE_SECRET: { environment: 'OAUTH2_PROXY_COOKIE_SECRET' },
+    VISAGE_COOKIE_SECRET: { environment: 'VISAGE_COOKIE_SECRET' },
   });
 });
 
@@ -474,7 +422,6 @@ test('writeComposeConfig preserves service logging overrides', (t) => {
       telemetry,
       services: {
         nginx: { logging },
-        oauth2_proxy: { logging },
         dex: { logging },
         vite_loopback: { logging },
         otelcol: { logging },
@@ -485,14 +432,7 @@ test('writeComposeConfig preserves service logging overrides', (t) => {
     writeComposeConfig(config);
 
     const compose = parse(readGenerated(config, config.files.compose));
-    for (const name of [
-      'nginx',
-      'oauth2_proxy',
-      'dex',
-      'vite_loopback',
-      'otelcol',
-      'api',
-    ]) {
+    for (const name of ['nginx', 'dex', 'vite_loopback', 'otelcol', 'api']) {
       assert.deepEqual(compose.services[name].logging, logging);
     }
   }
@@ -535,7 +475,7 @@ test('writeComposeConfig publishes only the collector logging port', (t) => {
     OTEL_EXPORTER_OTLP_ENDPOINT: 'grafana:4317',
   });
   assert.deepEqual(compose.services.otelcol.ports, ['127.0.0.1:24224:24224']);
-  for (const name of ['dex', 'oauth2_proxy', 'vite_loopback']) {
+  for (const name of ['dex', 'vite_loopback']) {
     assert.equal(compose.services[name].ports, undefined);
   }
   assert.deepEqual(compose.services.otelcol.networks, ['otelcol']);
@@ -853,8 +793,9 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
           '/': false,
           '/api/': {
             headers: {
-              'X-Auth-Request-Groups': '$visage_groups',
-              'X-Auth-Request-Preferred-Username': '$visage_preferred_username',
+              'X-Auth-Request-Groups': '$visage_claim_groups',
+              'X-Auth-Request-Preferred-Username':
+                '$visage_claim_preferred_username',
               'X-Service': 'api',
             },
             directives: {
@@ -900,10 +841,10 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
   assert.match(nginx, /error_page 497 = @https_redirect;/);
   assert.match(nginx, /resolver 127\.0\.0\.11 ipv6=off;/);
   assert.match(nginx, /log_format access_log_format escape=json/);
-  assert.ok(nginx.includes('"user.name":"$visage_user"'));
+  assert.ok(nginx.includes('"user.name":"$visage_claim_sub"'));
   assert.match(
     locationBlock(nginx, '/'),
-    /proxy_set_header X-Auth-Request-Email \$visage_email;/,
+    /proxy_set_header X-Auth-Request-Email \$visage_claim_email;/,
   );
   assert.match(nginx, /map \$request_method \$csrf_method/);
   assert.match(nginx, /GET\s+safe;/);
@@ -954,10 +895,13 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
   assert.match(api, /proxy_set_header Cookie "";/);
   assert.match(api, /proxy_set_header X-Auth-Request-User "";/);
   assert.match(api, /proxy_set_header X-Auth-Request-Email "";/);
-  assert.match(api, /proxy_set_header X-Auth-Request-Groups \$visage_groups;/);
   assert.match(
     api,
-    /proxy_set_header X-Auth-Request-Preferred-Username \$visage_preferred_username;/,
+    /proxy_set_header X-Auth-Request-Groups \$visage_claim_groups;/,
+  );
+  assert.match(
+    api,
+    /proxy_set_header X-Auth-Request-Preferred-Username \$visage_claim_preferred_username;/,
   );
   assert.match(api, /proxy_set_header Authorization "";/);
   assert.match(api, /proxy_set_header Host api:8080;/);
@@ -1140,9 +1084,22 @@ test('writeNginxAssets keeps login endpoints public and protects sign-out', (t) 
 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   const dex = locationBlock(nginx.split('server_name idp.localhost;')[1], '/');
-  const oauth2ProxyUpstream = upstreamBlock(nginx, 'oauth2_proxy');
 
-  assert.match(oauth2ProxyUpstream, /server 127\.0\.0\.1:4180;/);
+  assert.match(
+    nginx,
+    /js_shared_dict_zone zone=oidc_providers:128k timeout=1h evict;/,
+  );
+  assert.ok(
+    nginx.includes('set $session_issuer "https://idp.localhost:9443";'),
+  );
+  assert.ok(
+    nginx.includes(
+      'set $session_token_endpoint "http://127.0.0.1:5556/token";',
+    ),
+  );
+  assert.ok(
+    nginx.includes('set $session_jwks_uri "http://127.0.0.1:5556/keys";'),
+  );
   assert.doesNotMatch(dex, /js_access/);
   assert.match(
     nginx,
@@ -1168,7 +1125,6 @@ test('writeNginxAssets keeps login endpoints public and protects sign-out', (t) 
     /proxy_set_header Cookie dex_session=\$cookie_dex_session;/,
   );
   assert.match(nginx, /include \/etc\/nginx\/visage\/session\.conf;/);
-  assert.match(nginx, /set \$oauth2_proxy_origin http:\/\/127\.0\.0\.1:4180;/);
   assert.ok(
     nginx.includes(
       'set $end_session_endpoint "https://idp.localhost:9443/logout";',
@@ -1206,10 +1162,6 @@ test('writeNginxAssets resolves Compose hostnames and keeps IP addresses static'
   const dex = upstreamBlock(nginx, 'dex');
   assert.match(dex, /server 127\.0\.0\.1:5556;/);
   assert.doesNotMatch(dex, /zone|resolve/);
-
-  const oauth2Proxy = upstreamBlock(nginx, 'oauth2_proxy');
-  assert.match(oauth2Proxy, /server 127\.0\.0\.1:4180;/);
-  assert.doesNotMatch(oauth2Proxy, /zone|resolve/);
 
   const fixed = upstreamBlock(nginx, 'fixed');
   assert.match(fixed, /server 192\.0\.2\.1:8080;/);
@@ -1261,7 +1213,10 @@ test('writeNginxAssets preserves browser host for the application upstream', (t)
   assert.match(root, /proxy_set_header Host app\.local\.test:9443;/);
   assert.match(root, /js_access visage\.session;/);
   assert.doesNotMatch(root, /proxy_set_header Host host\.docker\.internal;/);
-  assert.match(root, /proxy_set_header X-Auth-Request-User \$visage_user;/);
+  assert.match(
+    root,
+    /proxy_set_header X-Auth-Request-User \$visage_claim_sub;/,
+  );
   assert.match(root, /proxy_set_header X-Auth-Request-Email "";/);
   assert.match(root, /proxy_set_header X-Auth-Request-Groups "";/);
   assert.match(root, /proxy_set_header X-Auth-Request-Preferred-Username "";/);
@@ -1437,7 +1392,10 @@ test('writeNginxAssets sends an audience parameter to external issuers without D
       'set $exchange_params "audience=https%3A%2F%2Fapi";',
     ),
   );
-  assert.doesNotMatch(nginx, /\$exchange_scope|connector_id/);
+  assert.doesNotMatch(
+    nginx,
+    /\$exchange_endpoint|\$exchange_scope|connector_id/,
+  );
 });
 
 test('writeNginxAssets exchanges session tokens for the registered service audience', (t) => {
@@ -1462,14 +1420,14 @@ test('writeNginxAssets exchanges session tokens for the registered service audie
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   const api = locationBlock(nginx, '/api/');
   assert.ok(api.includes('js_access visage.exchange;'));
-  assert.ok(api.includes('set $session_client_id "web";'));
+  const server = nginx
+    .split('include /etc/nginx/visage/session.conf;')[1]
+    .split('location ')[0];
+  assert.ok(server.includes('set $session_client_id "web";'));
   assert.ok(
-    api.includes(
+    server.includes(
       'set $session_client_secret_file "/run/secrets/VISAGE_IDP_LOCALHOST_WEB_CLIENT_SECRET";',
     ),
-  );
-  assert.ok(
-    api.includes('set $exchange_endpoint "http://127.0.0.1:5556/token";'),
   );
   assert.ok(
     api.includes(
@@ -1616,6 +1574,7 @@ test('writeNginxAssets matches the configured cookie name literally for the sess
 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   assert.ok(nginx.includes('set $session_cookie_name "__Host-app.session+";'));
+  assert.doesNotMatch(nginx, /\$session_cookie_domain/);
 });
 
 test('writeNginxAssets isolates Dex public-host routes from application authentication', (t) => {
@@ -1665,249 +1624,50 @@ test('writeNginxAssets separates service public hosts from backend TLS names', (
   assert.doesNotMatch(api, /js_access visage\.session;/);
 });
 
-test('writeOauth2ProxyConfig binds to the configured upstream host and port', (t) => {
+test('writeNginxAssets uses discovery for a public client with incomplete endpoints', (t) => {
   const config = resolvedConfig(t, {
-    services: { oauth2_proxy: { upstream: { host: '127.0.0.3', port: 4182 } } },
+    client: {
+      issuer: 'https://issuer.example.org/tenant',
+      public: true,
+      id: 'browser',
+      authorization: 'https://issuer.example.org/auth',
+      redirectUri: 'https://app.local.test:9443/session/callback?source=web',
+    },
+    scopes: ['openid', 'email'],
   });
-  writeOauth2ProxyConfig(config);
-  const proxy = parseKeyValueConfig(
-    readGenerated(config, config.files.oauth2Proxy),
+  writeNginxAssets(config);
+  const nginx = readGeneratedNginx(config, 'nginx.conf');
+  assert.ok(
+    nginx.includes('set $session_issuer "https://issuer.example.org/tenant";'),
   );
-  assert.equal(proxy.http_address, '127.0.0.3:4182');
-});
-
-test('writeOauth2ProxyConfig renders the default reverse proxy settings', (t) => {
-  const config = resolvedConfig(t);
-
-  writeOauth2ProxyConfig(config);
-
-  const oauth2Proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
+  assert.ok(nginx.includes('set $session_client_id "browser";'));
+  assert.ok(
+    nginx.includes(
+      'set $session_redirect_uri "https://app.local.test:9443/session/callback?source=web";',
+    ),
   );
-  assert.equal(oauth2Proxy.http_address, '127.0.0.1:4180');
-  assert.equal(oauth2Proxy.proxy_prefix, undefined);
-  assert.equal(oauth2Proxy.metrics_address, '0.0.0.0:4181');
-  assert.equal(oauth2Proxy.logging_local_time, false);
-  assert.deepEqual(oauth2Proxy.trusted_proxy_ips, ['127.0.0.1']);
-  assert.equal(oauth2Proxy.set_xauthrequest, true);
-  assert.equal(oauth2Proxy.set_authorization_header, true);
-  assert.equal(oauth2Proxy.pass_access_token, true);
-  assert.equal(oauth2Proxy.upstreams, undefined);
-});
-
-test('writeOauth2ProxyConfig configures the confidential client for managed Dex', (t) => {
-  const config = resolvedConfig(t);
-
-  writeOauth2ProxyConfig(config);
-
-  const oauth2Proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
+  assert.ok(nginx.includes('set $session_scope "openid email";'));
+  assert.doesNotMatch(
+    nginx,
+    /\$session_(client_secret_file|authorization_endpoint|token_endpoint|jwks_uri)/,
   );
-  assert.equal(oauth2Proxy.code_challenge_method, 'S256');
-  assert.equal(oauth2Proxy.oidc_issuer_url, 'https://idp.localhost:9443');
-  assert.equal(oauth2Proxy.skip_oidc_discovery, true);
-  assert.equal(oauth2Proxy.login_url, 'https://idp.localhost:9443/auth');
-  assert.equal(oauth2Proxy.redeem_url, 'http://127.0.0.1:5556/token');
-  assert.equal(oauth2Proxy.oidc_jwks_url, 'http://127.0.0.1:5556/keys');
-  assert.equal(
-    oauth2Proxy.redirect_url,
-    'https://app.local.test:9443/session/callback',
-  );
-  assert.equal(oauth2Proxy.client_id, 'https://app.local.test:9443');
-  assert.equal(oauth2Proxy.client_secret, undefined);
-  assert.equal(
-    oauth2Proxy.client_secret_file,
-    '/run/secrets/VISAGE_IDP_LOCALHOST_APP_CLIENT_SECRET',
-  );
-  assert.equal(oauth2Proxy.oidc_email_claim, 'sub');
-  assert.deepEqual(oauth2Proxy.email_domains, ['*']);
-  assert.equal(oauth2Proxy.scope, 'openid offline_access');
-  assert.deepEqual(oauth2Proxy.whitelist_domains, [
-    'app.local.test',
-    'app.local.test:9443',
-    'idp.localhost:9443',
+  assert.deepEqual(config.services.nginx.secrets, [
+    'VISAGE_EDGE_KEY',
+    'VISAGE_COOKIE_SECRET',
   ]);
 });
 
-test('writeOauth2ProxyConfig uses the default cookie policy and Compose secret', (t) => {
-  const config = resolvedConfig(t);
-
-  writeOauth2ProxyConfig(config);
-
-  const oauth2Proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
-  );
-  assert.equal(oauth2Proxy.cookie_secret, undefined);
-  assert.equal(
-    oauth2Proxy.cookie_secret_file,
-    '/run/secrets/OAUTH2_PROXY_COOKIE_SECRET',
-  );
-  assert.equal(oauth2Proxy.cookie_name, '__Host-sess');
-  assert.equal(oauth2Proxy.cookie_expire, '720h');
-  assert.equal(oauth2Proxy.cookie_refresh, '30s');
-  assert.equal(oauth2Proxy.cookie_httponly, true);
-  assert.equal(oauth2Proxy.cookie_secure, true);
-  assert.equal(oauth2Proxy.cookie_samesite, 'lax');
-  assert.equal(oauth2Proxy.cookie_csrf_per_request, true);
-  assert.equal(oauth2Proxy.cookie_csrf_per_request_limit, '16');
-  assert.equal(oauth2Proxy.cookie_path, '/');
-});
-
-test('writeOauth2ProxyConfig exposes telemetry metrics to the collector', (t) => {
-  const config = resolvedConfig(t, { telemetry: {} });
-
-  writeOauth2ProxyConfig(config);
-
-  const oauth2Proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
-  );
-  assert.equal(oauth2Proxy.metrics_address, '0.0.0.0:4181');
-});
-
-test('writeOauth2ProxyConfig renders configured OAuth2 public client', (t) => {
-  const config = resolvedConfig(t, {
-    scopes: ['openid', 'email', 'profile', 'offline_access'],
-    client: { public: true },
-  });
-
-  writeOauth2ProxyConfig(config);
-
-  const oauth2Proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
-  );
-  assert.equal(oauth2Proxy.client_secret, undefined);
-  assert.equal(oauth2Proxy.client_secret_file, '/dev/null');
-  assert.equal(oauth2Proxy.code_challenge_method, 'S256');
-  assert.equal(oauth2Proxy.oidc_email_claim, 'email');
-  assert.equal(oauth2Proxy.scope, 'openid email profile offline_access');
-  assert.deepEqual(oauth2Proxy.email_domains, ['*']);
-});
-
-test('writeOauth2ProxyConfig enables discovery for external IdPs by default', (t) => {
-  const config = resolvedConfig(t, {
-    client: {
-      issuer: 'http://idp.localhost:5557/idp',
-    },
-  });
-
-  writeOauth2ProxyConfig(config);
-
-  const oauth2Proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
-  );
-  assert.equal(oauth2Proxy.oidc_issuer_url, 'http://idp.localhost:5557/idp');
-  assert.equal(oauth2Proxy.skip_oidc_discovery, undefined);
-  assert.equal(oauth2Proxy.login_url, undefined);
-  assert.equal(oauth2Proxy.redeem_url, undefined);
-  assert.equal(oauth2Proxy.oidc_jwks_url, undefined);
-  assert.equal(oauth2Proxy.oidc_enabled_signing_algs, undefined);
-});
-
-test('writeOauth2ProxyConfig whitelists external IdP end-session redirects', (t) => {
-  const config = resolvedConfig(t, {
-    client: {
-      issuer: 'http://idp.localhost:5557/idp',
-      end_session_endpoint: 'http://idp.localhost:5557/idp/logout',
-    },
-  });
-
-  writeOauth2ProxyConfig(config);
-
-  const oauth2Proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
-  );
-  assert.deepEqual(oauth2Proxy.whitelist_domains, [
-    'app.local.test',
-    'app.local.test:9443',
-    'idp.localhost:5557',
-  ]);
-});
-
-test('writeOauth2ProxyConfig keeps discovery for incomplete external endpoints', (t) => {
-  const config = resolvedConfig(t, {
-    client: {
-      issuer: 'https://idp.example',
-      authorization: 'https://login.example/authorize',
-    },
-  });
-  writeOauth2ProxyConfig(config);
-  const proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
-  );
-  assert.equal(proxy.skip_oidc_discovery, undefined);
-  assert.equal(proxy.login_url, undefined);
-  assert.equal(proxy.redeem_url, undefined);
-  assert.equal(proxy.oidc_jwks_url, undefined);
-});
-
-test('writeOauth2ProxyConfig renders configured external IdP endpoints', (t) => {
-  const config = resolvedConfig(t, {
-    client: {
-      issuer: 'http://idp.localhost:5557/idp',
-      authorization: 'https://login.example/authorize',
-      token: 'https://tokens.example/token',
-      jwks: 'https://keys.example/jwks',
-    },
-  });
-
-  writeOauth2ProxyConfig(config);
-
-  const oauth2Proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
-  );
-  assert.equal(oauth2Proxy.oidc_issuer_url, 'http://idp.localhost:5557/idp');
-  assert.equal(oauth2Proxy.skip_oidc_discovery, true);
-  assert.equal(oauth2Proxy.login_url, 'https://login.example/authorize');
-  assert.equal(oauth2Proxy.redeem_url, 'https://tokens.example/token');
-  assert.equal(oauth2Proxy.oidc_jwks_url, 'https://keys.example/jwks');
-});
-
-test('writeOauth2ProxyConfig renders configured cookie policy', (t) => {
+test('writeNginxAssets applies cookie lifetime and configured domain', (t) => {
   const config = resolvedConfig(t, {
     cookie: {
-      name: 'custom',
-      expire: '30m',
-      refresh: '5m',
-      domains: ['.local.test'],
+      expire: '1h30m',
       path: '/app/',
+      domain: 'local.test',
     },
   });
-
-  writeOauth2ProxyConfig(config);
-
-  const oauth2Proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
-  );
-  assert.equal(oauth2Proxy.cookie_name, 'custom');
-  assert.equal(oauth2Proxy.cookie_expire, '30m');
-  assert.equal(oauth2Proxy.cookie_refresh, '5m');
-  assert.equal(oauth2Proxy.cookie_httponly, true);
-  assert.equal(oauth2Proxy.cookie_secure, true);
-  assert.equal(oauth2Proxy.cookie_samesite, 'lax');
-  assert.deepEqual(oauth2Proxy.cookie_domains, ['.local.test']);
-  assert.equal(oauth2Proxy.cookie_path, '/app/');
-});
-
-test('writeOauth2ProxyConfig uses the resolved callback URL', (t) => {
-  const callback = 'https://auth.local.test:8443/session/callback';
-  const config = resolvedConfig(t, { client: { redirectUri: callback } });
-  writeOauth2ProxyConfig(config);
-  const proxy = parseKeyValueConfig(
-    readGenerated(config, './oauth2-proxy.toml'),
-  );
-  assert.equal(proxy.redirect_url, callback);
-});
-
-test('writeOauth2ProxyConfig uses the public IdP host with host-only application cookies', (t) => {
-  const config = resolvedConfig(t, {
-    services: { dex: { host: 'idp.local.test' } },
-  });
-  writeOauth2ProxyConfig(config);
-  const oauth2 = readGenerated(config, './oauth2-proxy.toml');
-  assert.match(oauth2, /oidc_issuer_url = "https:\/\/idp\.local\.test:9443"/);
-  assert.match(
-    oauth2,
-    /whitelist_domains = \["app\.local\.test", "app\.local\.test:9443", "idp\.local\.test:9443"\]/,
-  );
-  assert.doesNotMatch(oauth2, /cookie_domains/);
+  writeNginxAssets(config);
+  const nginx = readGeneratedNginx(config, 'nginx.conf');
+  assert.ok(nginx.includes('set $session_cookie_expire 5400;'));
+  assert.ok(nginx.includes('set $session_cookie_domain "local.test";'));
+  assert.ok(nginx.includes('set $session_cookie_path "/app/";'));
 });

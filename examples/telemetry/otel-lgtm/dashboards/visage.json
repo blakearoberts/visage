@@ -491,7 +491,7 @@
                       "spec": {
                         "direction": "backward",
                         "editorMode": "code",
-                        "expr": "{ service_name=\"oauth2_proxy\" } | url_original!=\"/oauth2/auth\"",
+                        "expr": "{ service_name=\"nginx\" } | url_original=~\"^/session/.*\"",
                         "queryType": "range"
                       },
                       "version": "v0"
@@ -1780,7 +1780,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "histogram_quantile(0.99, sum by(le) (rate(oauth2_proxy_response_duration_seconds_bucket[$__rate_interval])))",
+                        "expr": "histogram_quantile(0.99, sum by(le) (rate(http_server_request_duration_seconds_bucket{service_name=\"nginx\",http_route=~\"/session/(login|callback|logout)\"}[$__rate_interval])))",
                         "instant": false,
                         "legendFormat": "p99",
                         "range": true
@@ -1802,7 +1802,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "histogram_quantile(0.50, sum by(le) (rate(oauth2_proxy_response_duration_seconds_bucket[$__rate_interval])))",
+                        "expr": "histogram_quantile(0.50, sum by(le) (rate(http_server_request_duration_seconds_bucket{service_name=\"nginx\",http_route=~\"/session/(login|callback|logout)\"}[$__rate_interval])))",
                         "instant": false,
                         "legendFormat": "p50",
                         "range": true
@@ -1817,10 +1817,10 @@
               "transformations": []
             }
           },
-          "description": "Latency of oauth2-proxy sub-requests.",
+          "description": "NGINX request latency for session login, callback, and logout.",
           "id": 5,
           "links": [],
-          "title": "OAuth Latency",
+          "title": "Session Latency",
           "vizConfig": {
             "group": "timeseries",
             "kind": "VizConfig",
@@ -1939,7 +1939,7 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "floor(sum by(le) (increase(oauth2_proxy_response_duration_seconds_bucket[$__range])))",
+                        "expr": "floor(sum by(le) (increase(http_server_request_duration_seconds_bucket{service_name=\"nginx\",http_route=~\"/session/(login|callback|logout)\"}[$__range])))",
                         "format": "heatmap",
                         "instant": true,
                         "legendFormat": "__auto",
@@ -1955,10 +1955,10 @@
               "transformations": []
             }
           },
-          "description": "Latency distribution of oauth2-proxy sub-requests.",
+          "description": "NGINX request latency distribution for session login, callback, and logout.",
           "id": 6,
           "links": [],
-          "title": "OAuth Latency Distribution",
+          "title": "Session Latency Distribution",
           "vizConfig": {
             "group": "histogram",
             "kind": "VizConfig",
@@ -2032,7 +2032,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by(code) (rate(oauth2_proxy_requests_total[$__rate_interval]))",
+                        "expr": "sum by(http_response_status_code) (rate(http_server_request_duration_seconds_count{service_name=\"nginx\",http_route=~\"/session/(login|callback|logout)\"}[$__rate_interval]))",
                         "legendFormat": "__auto",
                         "range": true
                       },
@@ -2046,10 +2046,10 @@
               "transformations": []
             }
           },
-          "description": "Request throughput of oauth2-proxy sub-requests.",
+          "description": "Session login, callback, and logout requests per second.",
           "id": 7,
           "links": [],
-          "title": "OAuth Throughput",
+          "title": "Session Throughput",
           "vizConfig": {
             "group": "timeseries",
             "kind": "VizConfig",
@@ -2201,7 +2201,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "builder",
-                        "expr": "round(sum by(code) (increase(oauth2_proxy_requests_total[$__range])), 1)",
+                        "expr": "round(sum by(http_response_status_code) (increase(http_server_request_duration_seconds_count{service_name=\"nginx\",http_route=~\"/session/(login|callback|logout)\"}[$__range])), 1)",
                         "legendFormat": "__auto",
                         "range": true
                       },
@@ -2218,7 +2218,7 @@
           "description": "",
           "id": 8,
           "links": [],
-          "title": "OAuth Responses",
+          "title": "Session Responses",
           "vizConfig": {
             "group": "piechart",
             "kind": "VizConfig",
@@ -2584,7 +2584,7 @@
                   ]
                 }
               },
-              "title": "OAuth"
+              "title": "Session"
             }
           }
         ]

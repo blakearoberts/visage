@@ -26,6 +26,7 @@ http {
     js_import edge_key from /etc/nginx/visage/edge-key.js;
     js_shared_dict_zone zone=edge_key:32k;
     js_shared_dict_zone zone=client_secrets:32k;
+    js_shared_dict_zone zone=oidc_providers:128k timeout=1h evict;
     js_set $edge_key edge_key;
 
     <%_ if (it.telemetry) { %>
@@ -41,7 +42,7 @@ http {
     # Configure access log format.
     log_format access_log_format escape=json
         '{"timestamp":"$time_iso8601","http.response.status_code":$status,'
-        '"user.name":"$visage_user","http.request.method":"$request_method",'
+        '"user.name":"$visage_claim_sub","http.request.method":"$request_method",'
         '"url.original":"$request_uri"}';
 
     map "$http_host $request_port" $request_authority {
@@ -146,13 +147,29 @@ http {
 
         <%_ if (server.url.hostname === it.hostname) { %>
         include /etc/nginx/visage/session.conf;
-        <%_ if (it.endSessionEndpoint) { %>
-        set $end_session_endpoint <%~ it.endSessionEndpoint %>;
-        set $post_logout_redirect_uri <%~ it.postLogoutRedirectUri %>;
+        set $session_issuer <%~ it.quote(it.client.issuer) %>;
+        set $session_client_id <%~ it.quote(it.client.id) %>;
+        <%_ if (it.clientSecretFile) { %>
+        set $session_client_secret_file <%~ it.quote(it.clientSecretFile) %>;
+        <%_ } %>
+        set $session_cookie_name <%~ it.quote(it.cookie.name) %>;
+        set $session_cookie_expire <%~ it.cookie.expire %>;
+        set $session_cookie_path <%~ it.quote(it.cookie.path) %>;
+        <%_ if (it.cookie.domain) { %>
+        set $session_cookie_domain <%~ it.quote(it.cookie.domain) %>;
+        <%_ } %>
+        set $session_scope <%~ it.quote(it.scope) %>;
+        set $session_redirect_uri <%~ it.quote(it.client.redirectUris[0]) %>;
+        <%_ if (it.client.authorization && it.client.token && it.client.jwks) { %>
+        set $session_authorization_endpoint <%~ it.quote(it.client.authorization) %>;
+        set $session_token_endpoint <%~ it.quote(it.client.token) %>;
+        set $session_jwks_uri <%~ it.quote(it.client.jwks) %>;
+        <%_ } %>
+        <%_ if (it.client.end_session_endpoint) { %>
+        set $end_session_endpoint <%~ it.quote(it.client.end_session_endpoint) %>;
+        set $post_logout_redirect_uri <%~ it.quote(it.client.postLogoutRedirectUris[0]) %>;
         <%_ } %>
         <%_ } %>
-        set $session_cookie_name <%~ it.cookieName %>;
-        set $oauth2_proxy_origin <%~ it.proxyOrigin %>;
 
         <%_ for (const location of server.locations) { %>
         location <%~ location.path %> {
@@ -176,13 +193,6 @@ http {
             <%_ if (location.auth?.enabled) { %>
             <%_ if (location.auth.exchange && location.auth.forward) { %>
             js_access visage.exchange;
-            set $session_client_id <%~ it.quote(it.clientId) %>;
-            <%_ if (it.clientSecretFile) { %>
-            set $session_client_secret_file <%~ it.quote(it.clientSecretFile) %>;
-            <%_ } %>
-            <%_ if (it.exchangeEndpoint) { %>
-            set $exchange_endpoint <%~ it.quote(it.exchangeEndpoint) %>;
-            <%_ } %>
             <%_ if (it.dex) { %>
             set $exchange_scope <%~ it.quote('audience:server:client_id:' + location.audience) %>;
             set $exchange_params "connector_id=<%~ location.auth.exchange %>-issuer";
@@ -239,8 +249,11 @@ function indent(text: string, amount = 4): string {
     .replace(/^\n+|\n+$/g, '');
 }
 
+function quote(value: string) {
+  return JSON.stringify(value).replaceAll('$', '${visage_dollar}');
+}
+
 function renderNginxConfig(config: VisageConfig): string {
-  const proxy = config.services.oauth2_proxy.upstream!;
   const upstreams = [
     ['app', config.app.upstream, config.app.host] as const,
     ...Object.entries(config.services).flatMap(([name, { upstream, host }]) => {
@@ -253,25 +266,16 @@ function renderNginxConfig(config: VisageConfig): string {
   ];
   return new Eta({ autoTrim: false }).renderString(template, {
     indent,
-    quote: (value: string) =>
-      JSON.stringify(value).replaceAll('$', '${visage_dollar}'),
-    clientId: config.app.client.id,
+    quote,
+    client: config.app.client,
     clientSecretFile: config.app.client.public
       ? undefined
       : `/run/secrets/${clientSecretName(config.app.client)}`,
-    exchangeEndpoint: config.app.client.token,
     dex: Boolean(config.dex),
     telemetry: config.telemetry,
     hostname: config.app.host,
-    cookieName: JSON.stringify(config.app.cookie.cookie_name),
-    proxyOrigin: new URL(`${proxy.scheme}://${proxy.host}:${proxy.port}`)
-      .origin,
-    endSessionEndpoint:
-      config.app.client.end_session_endpoint &&
-      JSON.stringify(config.app.client.end_session_endpoint),
-    postLogoutRedirectUri: JSON.stringify(
-      config.app.client.postLogoutRedirectUris[0],
-    ),
+    cookie: config.app.cookie,
+    scope: config.app.scopes.join(' '),
     upstreams: upstreams.map(([name, upstream]) => ({
       name,
       host: upstream.host,

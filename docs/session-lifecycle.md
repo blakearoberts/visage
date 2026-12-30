@@ -6,29 +6,20 @@
 sequenceDiagram
   participant Browser
   participant NGINX
-  participant Proxy as OAuth2 Proxy
   participant IdP as OIDC provider
   participant Upstream
 
   Browser->>NGINX: Fetch <URL>
-  NGINX->>Proxy: GET /oauth2/auth
-  Proxy-->>NGINX: 401 Unauthorized
   NGINX-->>Browser: 302 /session/login?rd=<URL>
   Browser->>NGINX: GET /session/login?rd=<URL>
-  NGINX->>Proxy: proxy_pass
-  Proxy-->>NGINX: 302 authorization endpoint
-  NGINX-->>Browser: pass
+  NGINX-->>Browser: Set pending login cookie and redirect to authorization endpoint
   Browser->>IdP: Authorization request
   IdP-->>Browser: 302 /session/callback?code=...
   Browser->>NGINX: GET /session/callback?code=...
-  NGINX->>Proxy: proxy_pass
-  Proxy->>IdP: token redemption via authorization code grant
-  IdP-->>Proxy: ID token, access token, refresh token
-  Proxy-->>NGINX: Set-Cookie <session>
+  NGINX->>IdP: token redemption via authorization code grant
+  IdP-->>NGINX: ID token, access token, refresh token
   NGINX-->>Browser: Set-Cookie <session>#59; 302 <URL>
   Browser->>NGINX: Fetch <URL>
-  NGINX->>Proxy: GET /oauth2/auth
-  Proxy-->>NGINX: 202 Accepted
   NGINX->>Upstream: proxy_pass Fetch <URL>
   Upstream-->>NGINX: response
   NGINX-->>Browser: pass
@@ -40,15 +31,12 @@ sequenceDiagram
 sequenceDiagram
   participant Browser
   participant NGINX
-  participant Proxy as OAuth2 Proxy
   participant IdP as OIDC provider
   participant Upstream
 
   Browser->>NGINX: Fetch <URL>
-  NGINX->>Proxy: GET /oauth2/auth
-  Proxy->>IdP: token redemption via refresh token grant
-  IdP-->>Proxy: ID token, access token, refresh token
-  Proxy-->>NGINX: Set-Cookie <session>#59; 202 Accepted
+  NGINX->>IdP: POST /token with refresh token
+  IdP-->>NGINX: Access token and optional ID and refresh tokens
   NGINX->>Upstream: proxy_pass Fetch <URL>
   Upstream-->>NGINX: response
   NGINX-->>Browser: Set-Cookie <session>#59; response
@@ -61,33 +49,24 @@ sequenceDiagram
   participant Browser
   participant Popup as Reauth popup
   participant NGINX
-  participant Proxy as OAuth2 Proxy
   participant IdP as OIDC provider
   participant Upstream
 
   Browser->>NGINX: Fetch <URL>
-  NGINX->>Proxy: GET /oauth2/auth
-  Proxy-->>NGINX: 401 Unauthorized
   NGINX-->>Browser: 401 Unauthorized
   Browser-->>Browser: Show lock screen and queue requests
 
   Browser->>Popup: Open /session/login?rd=/?reauth
   Note over Popup,IdP: ACF via Popup
   Popup->>NGINX: GET /session/login?rd=/?reauth
-  NGINX->>Proxy: proxy_pass
-  Proxy-->>NGINX: 302 authorization endpoint
-  NGINX-->>Popup: pass
+  NGINX-->>Popup: Set pending login cookie and redirect to authorization endpoint
   Popup->>IdP: Authorization request
   IdP-->>Popup: 302 /session/callback?code=...
   Popup->>NGINX: GET /session/callback?code=...
-  NGINX->>Proxy: proxy_pass
-  Proxy->>IdP: token redemption via authorization code grant
-  IdP-->>Proxy: ID token, access token, refresh token
-  Proxy-->>NGINX: Set-Cookie <session>#59; 302 /?reauth
-  NGINX-->>Popup: pass
+  NGINX->>IdP: token redemption via authorization code grant
+  IdP-->>NGINX: ID token, access token, refresh token
+  NGINX-->>Popup: Set-Cookie <session>#59; 302 /?reauth
   Popup->>NGINX: GET /?reauth
-  NGINX->>Proxy: GET /oauth2/auth
-  Proxy-->>NGINX: 202 Accepted
   NGINX->>Upstream: proxy_pass GET /?reauth
   Upstream-->>NGINX: response
   NGINX-->>Popup: pass
@@ -97,8 +76,6 @@ sequenceDiagram
   Note over Browser,Popup: Session resumes
   Browser-->>Browser: Hide lock screen
   Browser->>NGINX: Refetch <URL>
-  NGINX->>Proxy: GET /oauth2/auth
-  Proxy-->>NGINX: 202 Accepted
   NGINX->>Upstream: proxy_pass Refetch <URL>
   Upstream-->>NGINX: response
   NGINX-->>Browser: pass
@@ -106,101 +83,15 @@ sequenceDiagram
 
 ## Managed Dex Sign-out
 
-### Signout when the app session is accepted
-
 ```mermaid
 sequenceDiagram
   participant Browser
   participant NGINX
-  participant Proxy as OAuth2 Proxy
   participant Dex
 
   Browser->>NGINX: GET /session/logout
-  NGINX->>Proxy: GET /oauth2/auth
-  opt refresh session
-    Proxy->>Dex: POST /token
-    Dex-->>Proxy: 200 OK
-  end
-  Proxy-->>NGINX: 202 Accepted
-  NGINX->>Proxy: proxy_pass GET /oauth2/sign_out
-  Proxy-->>NGINX: 302 /logout?id_token_hint=...&post_logout_redirect_uri=...
-  NGINX-->>Browser: pass
-  Browser->>NGINX: GET /logout?id_token_hint=...&post_logout_redirect_uri=...
-  NGINX->>Dex: proxy_pass
-  Dex-->>NGINX: 302 /
-  NGINX-->>Browser: pass
+  NGINX-->>Browser: Clear session cookie and redirect to Dex with id_token_hint
+  Browser->>Dex: GET /logout
+  Dex-->>Browser: Clear Dex session and redirect to the application
   Browser->>NGINX: GET /
-```
-
-### Signout when app session refresh is rejected
-
-```mermaid
-sequenceDiagram
-  participant Browser
-  participant NGINX
-  participant Proxy as OAuth2 Proxy
-  participant Dex
-
-  Browser->>NGINX: GET /session/logout
-  NGINX->>Proxy: GET /oauth2/auth
-  Proxy->>Dex: POST /token
-  Dex-->>Proxy: 400 invalid_grant
-  Proxy-->>NGINX: 401 Unauthorized
-  alt Browser navigation
-    NGINX-->>Browser: 302 /session/login?rd=/session/logout
-    Browser->>NGINX: GET /session/login?rd=/session/logout
-    NGINX->>Proxy: pass
-    Proxy-->>NGINX: 302 /auth
-    NGINX-->>Browser: pass
-    Browser->>NGINX: GET /auth
-    NGINX->>Dex: pass
-  else Fetch or XHR
-    NGINX-->>Browser: 401 Unauthorized
-  end
-```
-
-### Signout without an app session
-
-```mermaid
-sequenceDiagram
-  participant Browser
-  participant NGINX
-  participant Proxy as OAuth2 Proxy
-  participant Dex
-
-  Browser->>NGINX: GET /session/logout
-  NGINX->>Proxy: GET /oauth2/auth
-  Proxy-->>NGINX: 401 Unauthorized
-  alt Browser navigation
-    NGINX-->>Browser: 302 /session/login?rd=/session/logout
-    Browser->>NGINX: GET /session/login?rd=/session/logout
-    NGINX->>Proxy: pass
-    Proxy-->>NGINX: 302 /auth
-    NGINX-->>Browser: pass
-    Browser->>NGINX: GET /auth
-    NGINX->>Dex: pass
-    opt Valid IdP session (ACF without credentials)
-      Dex-->>NGINX: 302 /session/callback?code=...
-      NGINX-->>Browser: pass
-      Browser->>NGINX: GET /session/callback?code=...
-      NGINX->>Proxy: pass
-      Proxy->>Dex: POST /token
-      Dex-->>Proxy: 200 OK
-      Proxy-->>NGINX: 302 /session/logout
-      NGINX-->>Browser: pass
-      Browser->>NGINX: GET /session/logout
-      NGINX->>Proxy: GET /oauth2/auth
-      Proxy-->>NGINX: 202 Accepted
-      NGINX->>Proxy: proxy_pass GET /oauth2/sign_out
-      Proxy-->>NGINX: 302 /logout?id_token_hint=...&post_logout_redirect_uri=...
-      NGINX-->>Browser: pass
-      Browser->>NGINX: GET /logout?id_token_hint=...&post_logout_redirect_uri=...
-      NGINX->>Dex: pass
-      Dex-->>NGINX: 302 /
-      NGINX-->>Browser: pass
-      Browser->>NGINX: GET /
-    end
-  else Fetch or XHR
-    NGINX-->>Browser: 401 Unauthorized
-  end
 ```

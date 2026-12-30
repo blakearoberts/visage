@@ -59,6 +59,11 @@ async function build(state: EdgeState): Promise<string> {
         file.type === 'chunk' && file.isEntry,
     );
   if (!entry) throw new Error('Missing SSR entry chunk');
+  // A save can briefly truncate the entry before writing its new contents.
+  if (!entry.exports.includes('default')) {
+    if (published.version) return published.version;
+    throw new Error('Missing SSR default export');
+  }
   const version = basename(entry.fileName, '.js');
   const changed = version !== published.version;
   const file = join(dir, entry.fileName);

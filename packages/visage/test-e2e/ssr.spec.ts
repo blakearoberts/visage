@@ -39,29 +39,34 @@ test('hydrates the authenticated HTML rendered by NGINX', async ({ page }) => {
 test('reloads the latest NGINX markup after rapid server-only edits', async ({
   page,
 }) => {
-  const root = process.env.SSR_ROOT;
-  if (root === undefined) throw new Error('SSR_ROOT not set');
-  const entry = join(root, 'ssr/src/entry-server.tsx');
+  const entry = join(
+    import.meta.dirname,
+    '../../../examples/ssr/src/entry-server.tsx',
+  );
   const source = readFileSync(entry, 'utf8');
   await login(page);
 
-  // Exercise the real watcher with saves closer together than its throttle.
-  for (let i = 1; i <= 8; i++) {
-    writeFileSync(
-      entry,
-      source.replace(
-        'return renderToString(',
-        `return '<!--version-${i}-->' + renderToString(`,
-      ),
-    );
-    if (i < 8) await setTimeout(12);
-  }
+  try {
+    // Exercise the real watcher with saves closer together than its throttle.
+    for (let i = 1; i <= 8; i++) {
+      writeFileSync(
+        entry,
+        source.replace(
+          'return renderToString(',
+          `return '<!--version-${i}-->' + renderToString(`,
+        ),
+      );
+      if (i < 8) await setTimeout(12);
+    }
 
-  await expect
-    .poll(() => page.locator('#root').innerHTML(), { intervals: [50] })
-    .toContain('<!--version-8-->');
-  await expect(page.locator('[data-test-id="csr-identity"]')).toContainText(
-    'Hostname',
-  );
-  expect(await page.pageErrors()).toEqual([]);
+    await expect
+      .poll(() => page.locator('#root').innerHTML(), { intervals: [50] })
+      .toContain('<!--version-8-->');
+    await expect(page.locator('[data-test-id="csr-identity"]')).toContainText(
+      'Hostname',
+    );
+    expect(await page.pageErrors()).toEqual([]);
+  } finally {
+    writeFileSync(entry, source);
+  }
 });

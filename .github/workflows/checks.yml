@@ -49,13 +49,15 @@ jobs:
           certutil -N --empty-password -d "sql:$HOME/.pki/nssdb"
           mkcert -install
 
+      - run: npm ci
+      - run: npm run test:e2e --workspace packages/visage-nginx
+
       - name: Pull Docker images
         run: |
-          docker compose -f packages/visage/docker-compose.images.yml pull
+          docker compose -f packages/visage/docker-compose.images.yml pull --policy missing
           docker pull traefik/whoami
 
-      - run: npm ci
-      - run: npm run test:e2e
+      - run: npm run test:e2e --workspace packages/visage
         timeout-minutes: 3
 
       - if: always()

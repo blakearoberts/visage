@@ -1,6 +1,7 @@
 services:
   edge:
     ports: ['127.0.0.1::8080']
+    image: ghcr.io/blakearoberts/visage-nginx:next
     build:
       context: ../../../..
       dockerfile: packages/visage-nginx/Dockerfile

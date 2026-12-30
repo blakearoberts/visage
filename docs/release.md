@@ -68,10 +68,9 @@ When that PR merges and CI passes on `main`, the publish workflow publishes the
 next RC for that seeded train.
 
 The RC is published to npm with the `next` dist-tag and provenance. The Visage
-NGINX image is published only with the mutable `next` tag. The workflow does not
-create a versioned container tag, Git tag, or GitHub Release for an RC. After
-every image publish, untagged manifests that are not referenced by a retained
-multi-platform image are deleted.
+NGINX image is published only with the mutable `next` tag. The RC workflow does
+not create a versioned container tag, Git tag, or GitHub Release. After every
+image publish, untagged manifests that are not referenced are deleted.
 
 ## Stable Releases
 
@@ -93,23 +92,16 @@ The release pull request is the manual review point. It should use the
 same-repository `release/visage/v<version>` branch and only change
 `packages/visage/package.json` and `package-lock.json`.
 
-If the release pull request checks fail, the pull request remains open as the
-failure artifact. No tag, npm package, npm dist-tag, or GitHub release is
-created, and no container image is published.
-
 After the release pull request checks pass, merge it to `main` with a merge
 commit. The `CI` workflow runs the shared checks on that merged `main` commit.
 After those checks pass, the publish workflow independently publishes with the
 `latest` dist-tag, publishes `ghcr.io/blakearoberts/visage-nginx:<version>` for
 AMD64 and ARM64, updates the image's `latest` tag, tags the merged `main`
-commit, and creates the GitHub release. The release body starts with a package
-section that links to the exact npm package version, then includes
-GitHub-generated release notes from the previous reachable `v*` tag, including
-merged pull request links and the compare link.
+commit, and creates the GitHub release.
 
-The release pull request title is `chore(release): v<version>`, its commit
-message matches that title, and its generated body describes the operational
-release flow rather than acting as the changelog source.
+If the release pull request checks fail, the pull request remains open as the
+failure artifact. No tag, npm package, npm dist-tag, or GitHub release is
+created, and no container image is published.
 
 The stable release success state is aligned across source and stable package
 artifacts: the `main` merge commit, git tag, GitHub release, npm package

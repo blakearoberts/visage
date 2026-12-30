@@ -1,11 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
 
 import { expect, test as teardown } from '@playwright/test';
 
 teardown('stop SSR example', async () => {
-  const root = process.env.SSR_ROOT;
-  if (root === undefined) throw new Error('SSR_ROOT not set');
   const str = process.env.SSR_PID;
   if (str === undefined) throw new Error('SSR_PID not set');
   const pid = Number.parseInt(str);
@@ -33,5 +30,4 @@ teardown('stop SSR example', async () => {
   try {
     process.kill(-pid, 'SIGTERM');
   } catch {}
-  rmSync(root, { recursive: true, force: true });
 });

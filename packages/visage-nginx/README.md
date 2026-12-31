@@ -3,6 +3,44 @@
 Composable NGINX JavaScript (njs) middleware for OAuth and OIDC authentication
 and authorization flows.
 
+## Roles
+
+Visage serves three roles at the application edge.
+
+- **OIDC relying party** — Visage may validate the ID token to authenticate the
+  user and establish the application session.
+- **Application resource server** — Visage may validate the application's access
+  token at login and refresh.
+- **Backend for frontend (BFF)** — Visage may act as an OAuth client when
+  proxying requests to upstream APIs. Visage may exchange a session credential
+  for an upstream token. The upstream server validates the exchanged token.
+
+```mermaid
+flowchart
+    subgraph app["https://app.example.com"]
+        visage["Visage NGINX"] -->|X-Auth-Request-User: $visage_claim_sub | assets[("http://app.localhost")]
+    end
+
+    browser(["Browser"])
+
+    subgraph iss["https://iss.example.com"]
+        direction TB
+        az["Authorization Server (AS)"]
+        idp["Identity Provider (IdP)"]
+        sts["Security Token Service (STS)"]
+    end
+
+    res[("https://private.userdata (resource server)")]
+
+    app -->|"aud: https://private.userdata<br/>azp: https://app.example.com"| res
+    app -->|OIDC| iss
+    app -->|signing keys| iss
+    app -->|token exchange| iss
+    browser -->|session cookie| app
+    browser -->|login| iss
+    res -->|signing keys| iss
+```
+
 ## Getting Started
 
 ```nginx

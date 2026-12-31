@@ -23,11 +23,8 @@ http {
 
     js_engine qjs;
     js_import visage from /etc/nginx/visage/index.js;
-    js_import edge_key from /etc/nginx/visage/edge-key.js;
-    js_shared_dict_zone zone=edge_key:32k;
     js_shared_dict_zone zone=client_secrets:32k;
     js_shared_dict_zone zone=oidc_providers:128k timeout=1h evict;
-    js_set $edge_key edge_key;
 
     <%_ if (it.telemetry) { %>
     include http.d/otel.conf;

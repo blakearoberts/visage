@@ -16,7 +16,6 @@ import {
   DockerImages,
   resolveConfig,
   resolveOptions,
-  VisageEdgeKeyHeader,
   type VisageConfig,
 } from '../src/config.ts';
 import { writeComposeConfig } from '../src/render/compose.ts';
@@ -1234,8 +1233,10 @@ test('writeNginxAssets preserves browser host for the application upstream', (t)
   }
 });
 
-test('writeNginxAssets forwards the Vite edge key from njs', (t) => {
-  const config = resolvedConfig(t);
+test('writeNginxAssets includes the edge key policy only for Vite', (t) => {
+  const config = resolvedConfig(t, {
+    remotes: { api: { host: 'api.example.test' } },
+  });
 
   writeNginxAssets(config);
 
@@ -1245,18 +1246,11 @@ test('writeNginxAssets forwards the Vite edge key from njs', (t) => {
     nginx,
     /load_module \/usr\/lib\/nginx\/modules\/ngx_http_js_module\.so;/,
   );
-  assert.match(
-    nginx,
-    /js_import edge_key from \/etc\/nginx\/visage\/edge-key\.js;/,
-  );
-  assert.match(nginx, /js_shared_dict_zone zone=edge_key:32k;/);
-  assert.match(nginx, /js_set \$edge_key edge_key;/);
+  assert.match(nginx, /js_shared_dict_zone zone=client_secrets:32k;/);
   assert.doesNotMatch(nginx, /csrf_referer_origin/);
-  assert.match(
-    root,
-    new RegExp(`proxy_set_header ${VisageEdgeKeyHeader} \\$edge_key;`),
-  );
-  assert.doesNotMatch(root, /edge-key/);
+  const policy = /include \/etc\/nginx\/visage\/edge\.conf;/;
+  assert.match(root, policy);
+  assert.doesNotMatch(locationBlock(nginx, '/api/'), policy);
 });
 
 test('writeNginxAssets renders external HTTPS upstreams with SNI and certificate verification', (t) => {

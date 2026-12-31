@@ -142,8 +142,6 @@ export type VisageConfig = {
   readonly remotes: { readonly [name: string]: ResolvedUpstream };
 };
 
-export const VisageEdgeKeyHeader = 'X-Visage-Edge-Key';
-
 export const DockerImages = parse(
   readFileSync(
     new URL('../docker-compose.images.yml', import.meta.url),
@@ -155,10 +153,8 @@ const BaseAppUpstream = {
   host: 'host.docker.internal',
   scheme: 'http',
   prefix: '',
-  headers: {
-    [VisageEdgeKeyHeader]: '$edge_key',
-    'X-Auth-Request-User': '$visage_claim_sub',
-  },
+  headers: { 'X-Auth-Request-User': '$visage_claim_sub' },
+  directives: { include: '/etc/nginx/visage/edge.conf' },
   auth: { enabled: true, forward: false },
   csrf: true,
   ws: true,
@@ -256,9 +252,7 @@ const BaseServiceNginx = {
 
 const BaseServiceOTelCollector = {
   image: DockerImages.otelcol.image,
-  environment: {
-    OTEL_EXPORTER_OTLP_ENDPOINT: 'host.docker.internal:4317',
-  },
+  environment: { OTEL_EXPORTER_OTLP_ENDPOINT: 'host.docker.internal:4317' },
   extra_hosts: ['host.docker.internal:host-gateway'],
   restart: 'always',
   mounts: {
@@ -267,10 +261,7 @@ const BaseServiceOTelCollector = {
       read_only: true,
     },
   },
-  upstream: {
-    port: 4318,
-    prefix: '/t',
-  },
+  upstream: { port: 4318, prefix: '/t' },
 } as const satisfies VisageService;
 
 const BaseServiceViteLoopback = {

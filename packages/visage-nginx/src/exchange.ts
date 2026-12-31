@@ -27,7 +27,8 @@ export async function exchange(ctx: Context, next: () => Promise<void>) {
 
   const requested = `urn:ietf:params:oauth:token-type:${variables.visage_forward}_token`;
   const response = await postToken(
-    { id: clientId, secretFile: variables.session_client_secret_file },
+    clientId,
+    variables.session_client_secret_file,
     endpoint,
     {
       ...querystring.parse(variables.exchange_params ?? ''),

@@ -2,6 +2,33 @@ import querystring from 'querystring';
 
 import { secretFromFile } from './secret.ts';
 
+export type TokenRequest = {
+  readonly [param: string]: string | readonly string[] | undefined;
+  readonly resource?: string | string[];
+} & (
+  | {
+      readonly grant_type: 'authorization_code';
+      readonly code: string;
+      readonly code_verifier: string;
+      readonly redirect_uri: string;
+    }
+  | {
+      readonly grant_type: 'refresh_token';
+      readonly refresh_token: string;
+      readonly scope?: string;
+    }
+  | {
+      readonly grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange';
+      readonly subject_token: string;
+      readonly subject_token_type: string;
+      readonly actor_token?: string;
+      readonly actor_token_type?: string;
+      readonly audience?: string | string[];
+      readonly requested_token_type?: string;
+      readonly scope?: string;
+    }
+);
+
 export type Credential = {
   readonly access_token: string;
   readonly id_token?: string;
@@ -17,18 +44,17 @@ function isCredential(obj: object): obj is Credential {
 }
 
 export async function postToken(
-  client: { readonly id: string; readonly secretFile?: string },
+  client_id: string,
+  secretFile: string | undefined,
   endpoint: string,
-  params: { readonly [key: string]: string | readonly string[] | undefined },
+  params: TokenRequest,
 ): Promise<{ status: number; credential?: Credential; error?: string }> {
-  const { id, secretFile } = client;
-
   const headers: Record<string, string> = {
     'Content-Type': 'application/x-www-form-urlencoded',
   };
   if (secretFile) {
     const secret = secretFromFile(secretFile, ngx.shared.client_secrets);
-    const credentials = `${encodeURIComponent(id)}:${encodeURIComponent(secret)}`;
+    const credentials = `${encodeURIComponent(client_id)}:${encodeURIComponent(secret)}`;
     headers.Authorization =
       'Basic ' + Buffer.from(credentials).toString('base64');
   }
@@ -37,7 +63,7 @@ export async function postToken(
     headers,
     body: querystring.stringify({
       ...params,
-      ...(!secretFile && { client_id: id }),
+      ...(!secretFile && { client_id }),
     }),
   });
 

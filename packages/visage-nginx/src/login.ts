@@ -105,10 +105,8 @@ export async function callback(ctx: Context, _: () => Promise<void>) {
   const { nonce, verifier, redirect_uri, redirect } = pending;
   const provider = await getIdentityProvider(session_issuer, ctx.variables);
   const response = await postToken(
-    {
-      id: session_client_id,
-      secretFile: ctx.variables.session_client_secret_file,
-    },
+    session_client_id,
+    ctx.variables.session_client_secret_file,
     provider.token_endpoint,
     {
       grant_type: 'authorization_code',

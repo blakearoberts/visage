@@ -7,39 +7,35 @@ import type { Context } from './types.ts';
 type Session = { claims: Claims; refreshed: boolean; credential: Credential };
 
 async function refresh(ctx: Context): Promise<Session | undefined> {
-  if (!ctx.credential?.id_token) throw new Error('Missing ID token');
-
-  const { session_issuer, session_client_id } = ctx.variables;
-  if (!session_issuer || !session_client_id) {
-    throw new Error('Missing session issuer or client ID');
-  }
+  const {
+    credential: { id_token, refresh_token } = {},
+    variables: { session_issuer, session_client_id },
+  } = ctx;
+  if (!id_token) throw new Error('Missing ID token');
+  if (!refresh_token) throw new Error('Missing refresh token');
+  if (!session_issuer) throw new Error('Missing issuer');
+  if (!session_client_id) throw new Error('Missing client ID');
 
   const provider = await getIdentityProvider(session_issuer, ctx.variables);
   const response = await postToken(
-    {
-      id: session_client_id,
-      secretFile: ctx.variables.session_client_secret_file,
-    },
+    session_client_id,
+    ctx.variables.session_client_secret_file,
     provider.token_endpoint,
-    {
-      grant_type: 'refresh_token',
-      refresh_token: ctx.credential.refresh_token,
-    },
+    { grant_type: 'refresh_token', refresh_token },
   );
   if (response.status !== 200 || !response.credential) return;
 
   const credential = {
     ...response.credential,
-    id_token: response.credential.id_token ?? ctx.credential.id_token,
-    refresh_token:
-      response.credential.refresh_token ?? ctx.credential.refresh_token,
+    id_token: response.credential.id_token ?? id_token,
+    refresh_token: response.credential.refresh_token ?? refresh_token,
   };
 
   const expected = { iss: session_issuer, aud: session_client_id };
   await verify(credential.access_token, provider.jwks_uri, expected);
 
   const previous: Claims = JSON.parse(
-    Buffer.from(ctx.credential.id_token.split('.')[1], 'base64url').toString(),
+    Buffer.from(id_token.split('.')[1], 'base64url').toString(),
   );
   if (response.credential.id_token === undefined) {
     return { claims: previous, credential, refreshed: true };

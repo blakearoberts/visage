@@ -10,6 +10,7 @@ function token(claims: object) {
   const payload = Buffer.from(
     JSON.stringify({
       sub: 'user',
+      iat: 0,
       exp: Math.floor(Date.now() / 1000) + 300,
       ...claims,
     }),
@@ -228,6 +229,7 @@ describe('session', () => {
       iss: 'https://example.org',
       aud: 'app',
       sub: 'user',
+      iat: 0,
       exp: 1,
     };
     const id_token = token(claims);

@@ -47,6 +47,7 @@ export type Claims = {
   [claim: string]: unknown;
   aud: string | string[];
   exp: number;
+  iat: number;
   iss: string;
   sub: string;
   azp?: string;
@@ -100,6 +101,7 @@ export async function verify(
     !claims.sub ||
     !Number.isFinite(claims.exp) ||
     claims.exp <= now ||
+    !Number.isFinite(claims.iat) ||
     (claims.nbf !== undefined &&
       (!Number.isFinite(claims.nbf) || claims.nbf > now))
   ) {

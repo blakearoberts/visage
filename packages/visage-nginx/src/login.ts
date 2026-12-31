@@ -74,11 +74,18 @@ export async function login(ctx: Context, _: () => Promise<void>) {
 }
 
 export async function callback(ctx: Context, _: () => Promise<void>) {
-  const { code, state } = ctx.args;
-  if (
-    typeof code !== 'string' ||
-    typeof state !== 'string' ||
-    !/^[\w-]{43}$/.test(state)
+  const { code, error, state } = ctx.args;
+  if (typeof state !== 'string' || !/^[\w-]{43}$/.test(state)) {
+    return ctx.return(400);
+  }
+  if (error === undefined) {
+    if (typeof code !== 'string' || !/^[\x20-\x7e]+$/.test(code)) {
+      return ctx.return(400);
+    }
+  } else if (
+    code !== undefined ||
+    typeof error !== 'string' ||
+    !/^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/.test(error)
   ) {
     return ctx.return(400);
   }
@@ -89,6 +96,11 @@ export async function callback(ctx: Context, _: () => Promise<void>) {
   const pending = await readCookie<Login>(ctx, name);
   if (!pending) return ctx.return(403);
   clearCookie(ctx, name);
+  if (error === 'access_denied') return ctx.return(403);
+  if (error === 'server_error' || error === 'temporarily_unavailable') {
+    return ctx.return(502);
+  }
+  if (error !== undefined) return ctx.return(400);
   const { nonce, verifier, redirect_uri, redirect } = pending;
   const provider = await getIdentityProvider(ctx);
   const response = await postToken(

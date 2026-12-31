@@ -7,7 +7,6 @@ import { test, type TestContext } from 'node:test';
 import {
   resolveConfig,
   resolveOptions,
-  VisageEdgeKeyHeader,
   type VisageConfig,
 } from '../src/config.ts';
 import type { VisageOptions } from '../src/types.ts';
@@ -628,7 +627,7 @@ test('resolveConfig gives the application root its identity and WebSocket defaul
   assert.equal(root.headers.Host, 'app.local.test:9443');
   assert.equal(root.headers['X-Auth-Request-User'], '$visage_claim_sub');
   assert.equal(root.headers['X-Auth-Request-Email'], '""');
-  assert.equal(root.headers[VisageEdgeKeyHeader], '$edge_key');
+  assert.deepEqual(root.directives.include, ['/etc/nginx/visage/edge.conf']);
   assert.equal(root.headers.Upgrade, '$http_upgrade');
   assert.equal(root.headers.Connection, '$connection_upgrade');
   assert.deepEqual(root.directives.proxy_http_version, ['1.1']);

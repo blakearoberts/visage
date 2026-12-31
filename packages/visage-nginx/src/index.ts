@@ -1,12 +1,12 @@
 import { authentication } from './authentication.ts';
 import { exchange } from './exchange.ts';
 import { callback, login } from './login.ts';
+import { secretFromFile } from './secret.ts';
 import { session } from './session.ts';
 import { sign_out } from './sign-out.ts';
 import { use } from './use.ts';
 
 export type { Credential } from './oauth.ts';
-export { secretFromFile } from './secret.ts';
 export type { Context, Middleware } from './types.ts';
 export { authentication, exchange, session, sign_out, use };
 
@@ -19,6 +19,8 @@ export default Object.assign(
     return use(...middleware)(request);
   },
   {
+    edge_key: () =>
+      secretFromFile('/run/secrets/VISAGE_EDGE_KEY', ngx.shared.client_secrets),
     login: use(login),
     callback: use(callback),
     session: use(session, authentication),

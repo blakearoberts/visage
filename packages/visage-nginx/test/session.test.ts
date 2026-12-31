@@ -10,6 +10,7 @@ function token(claims: object) {
   const payload = Buffer.from(
     JSON.stringify({
       sub: 'user',
+      iat: 0,
       exp: Math.floor(Date.now() / 1000) + 300,
       ...claims,
     }),
@@ -29,7 +30,7 @@ function provider(t: TestContext, issuer: string) {
   };
   t.mock.method(crypto.subtle, 'verify', async () => true);
   return new Map([
-    [issuer, JSON.stringify({ token_endpoint: issuer + '/token', jwks_uri })],
+    [issuer, JSON.stringify({ issuer, token_endpoint: '/token', jwks_uri })],
     [JSON.stringify([issuer, jwks_uri]), JSON.stringify([key])],
   ]);
 }
@@ -228,6 +229,7 @@ describe('session', () => {
       iss: 'https://example.org',
       aud: 'app',
       sub: 'user',
+      iat: 0,
       exp: 1,
     };
     const id_token = token(claims);

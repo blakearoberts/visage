@@ -20,21 +20,11 @@ function random() {
 }
 
 export async function login(ctx: Context, _: () => Promise<void>) {
-  const {
-    scheme,
-    http_host,
-    session_cookie_name,
-    session_issuer,
-    session_client_id,
-  } = ctx.variables;
+  const { scheme, http_host, session_cookie_name, session_client_id } =
+    ctx.variables;
   if (!session_cookie_name) throw new Error('Missing cookie name');
-  if (!session_issuer || !session_client_id) {
-    throw new Error('Missing issuer or client ID');
-  }
-  const { authorization_endpoint } = await getIdentityProvider(
-    session_issuer,
-    ctx.variables,
-  );
+  if (!session_client_id) throw new Error('Missing client ID');
+  const { authorization_endpoint } = await getIdentityProvider(ctx);
 
   const state = random();
   const nonce = random();
@@ -84,31 +74,38 @@ export async function login(ctx: Context, _: () => Promise<void>) {
 }
 
 export async function callback(ctx: Context, _: () => Promise<void>) {
-  const { code, state } = ctx.args;
-  if (
-    typeof code !== 'string' ||
-    typeof state !== 'string' ||
-    !/^[\w-]{43}$/.test(state)
+  const { code, error, state } = ctx.args;
+  if (typeof state !== 'string' || !/^[\w-]{43}$/.test(state)) {
+    return ctx.return(400);
+  }
+  if (error === undefined) {
+    if (typeof code !== 'string' || !/^[\x20-\x7e]+$/.test(code)) {
+      return ctx.return(400);
+    }
+  } else if (
+    code !== undefined ||
+    typeof error !== 'string' ||
+    !/^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/.test(error)
   ) {
     return ctx.return(400);
   }
-  const { session_cookie_name, session_issuer, session_client_id } =
-    ctx.variables;
+  const { session_cookie_name, session_client_id } = ctx.variables;
   if (!session_cookie_name) throw new Error('Missing cookie name');
-  if (!session_issuer || !session_client_id) {
-    throw new Error('Missing issuer or client ID');
-  }
+  if (!session_client_id) throw new Error('Missing client ID');
   const name = session_cookie_name + '_csrf_' + state;
   const pending = await readCookie<Login>(ctx, name);
   if (!pending) return ctx.return(403);
   clearCookie(ctx, name);
+  if (error === 'access_denied') return ctx.return(403);
+  if (error === 'server_error' || error === 'temporarily_unavailable') {
+    return ctx.return(502);
+  }
+  if (error !== undefined) return ctx.return(400);
   const { nonce, verifier, redirect_uri, redirect } = pending;
-  const provider = await getIdentityProvider(session_issuer, ctx.variables);
+  const provider = await getIdentityProvider(ctx);
   const response = await postToken(
-    {
-      id: session_client_id,
-      secretFile: ctx.variables.session_client_secret_file,
-    },
+    session_client_id,
+    ctx.variables.session_client_secret_file,
     provider.token_endpoint,
     {
       grant_type: 'authorization_code',
@@ -121,7 +118,7 @@ export async function callback(ctx: Context, _: () => Promise<void>) {
   if (!response.credential?.id_token || !response.credential.access_token) {
     return ctx.return(502);
   }
-  const expected = { iss: session_issuer, aud: session_client_id };
+  const expected = { iss: provider.issuer, aud: session_client_id };
   await verify(response.credential.id_token, provider.jwks_uri, {
     ...expected,
     nonce,

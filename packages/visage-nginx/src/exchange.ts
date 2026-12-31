@@ -18,16 +18,15 @@ export async function exchange(ctx: Context, next: () => Promise<void>) {
         : undefined;
   const endpoint =
     variables.exchange_endpoint ??
-    (variables.session_issuer &&
-      (await getIdentityProvider(variables.session_issuer, variables))
-        .token_endpoint);
+    (await getIdentityProvider(ctx)).token_endpoint;
   if (!clientId || !subject || !endpoint) {
     throw new Error('Missing token exchange configuration');
   }
 
   const requested = `urn:ietf:params:oauth:token-type:${variables.visage_forward}_token`;
   const response = await postToken(
-    { id: clientId, secretFile: variables.session_client_secret_file },
+    clientId,
+    variables.session_client_secret_file,
     endpoint,
     {
       ...querystring.parse(variables.exchange_params ?? ''),

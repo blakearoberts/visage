@@ -164,6 +164,14 @@ test('returns 400 for missing or malformed required callback parameters', async 
   const code = 'code';
   const cases: Record<string, string | string[]>[] = [
     { state },
+    { code: '', state },
+    { code: 'invalid\ncode', state },
+    { code: 'codé', state },
+    { code, error: 'access_denied', state },
+    { error: '', state },
+    { error: 'invalid\nerror', state },
+    { error: ['access_denied', 'server_error'], state },
+    { error: 'access_denied' },
     { code },
     { code, state: 'short' },
     { code: [code, code], state },
@@ -178,5 +186,41 @@ test('returns 400 for missing or malformed required callback parameters', async 
     };
     await visage.callback(request as Context);
     assert.deepEqual(respond.mock.calls[0].arguments, [400]);
+  }
+});
+
+/** @see [Requirement 3](../README.md#req-3) */
+test('handles OAuth errors and clears the pending login', async (t) => {
+  const start: Partial<Context> = {
+    variables,
+    args: {},
+    headersIn: {},
+    headersOut: {},
+    return: () => {},
+  };
+  await visage.login(start as Context);
+  const pending = start.headersOut?.['Set-Cookie']?.[0];
+  assert.ok(pending);
+  const [name, value] = pending.split(';', 1)[0].split('=');
+  const state = name.slice('sess_csrf_'.length);
+
+  for (const [error, status] of [
+    ['access_denied', 403],
+    ['server_error', 502],
+    ['temporarily_unavailable', 502],
+    ['invalid_scope', 400],
+  ] as const) {
+    const respond = t.mock.fn<Context['return']>();
+    const finish: Partial<Context> = {
+      variables: { ...variables, ['cookie_' + name]: value },
+      args: { error, state },
+      headersOut: {},
+      return: respond,
+    };
+
+    await visage.callback(finish as Context);
+
+    assert.deepEqual(respond.mock.calls[0].arguments, [status]);
+    assert.match(finish.headersOut?.['Set-Cookie']?.[0] ?? '', /Max-Age=0/);
   }
 });

@@ -687,11 +687,11 @@ function seconds(duration: string) {
     m: 60000,
     h: 3600000,
   };
-  const part = /(\d+)(ms|s|m|h)/y;
+  const part = /(\d+)(ms|s|m|h)?/y;
   let total = 0;
   while (part.lastIndex < duration.length) {
     const match = part.exec(duration);
-    if (!match) throw new Error('Invalid session cookie duration');
+    if (!match?.[2]) throw new Error('Invalid session cookie duration');
     total += Number(match[1]) * units[match[2]];
   }
   if (!duration || !Number.isSafeInteger(total)) {

@@ -8,6 +8,7 @@ function token(claims: object, kid = 'test', signature = 'test') {
   const payload = Buffer.from(
     JSON.stringify({
       sub: 'user',
+      iat: 0,
       exp: Math.floor(Date.now() / 1000) + 300,
       ...claims,
     }),
@@ -101,6 +102,20 @@ describe('verify', () => {
     await verify(token({ iss, aud: ['api', 'app'] }), uri, expected);
     await assert.rejects(
       verify(token({ iss, aud: ['other', 'app'] }), uri, expected),
+      { message: 'Invalid JWT claims' },
+    );
+  });
+
+  /** @see [Requirement 45](../README.md#req-45) */
+  test('requires a numeric iat claim', async (t) => {
+    setup(t);
+    const expected = { iss, aud: 'app' };
+    await assert.rejects(
+      verify(token({ ...expected, iat: undefined }), uri, expected),
+      { message: 'Invalid JWT claims' },
+    );
+    await assert.rejects(
+      verify(token({ ...expected, iat: '0' }), uri, expected),
       { message: 'Invalid JWT claims' },
     );
   });

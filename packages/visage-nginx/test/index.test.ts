@@ -44,6 +44,7 @@ describe('js_access', () => {
     const claims: Context['claims'] = {
       aud: 'app',
       exp: 42,
+      iat: 0,
       iss: 'https://example.org',
       sub: 'user',
       email: 'user@example.org',

@@ -9,14 +9,13 @@ type Session = { claims: Claims; refreshed: boolean; credential: Credential };
 async function refresh(ctx: Context): Promise<Session | undefined> {
   const {
     credential: { id_token, refresh_token } = {},
-    variables: { session_issuer, session_client_id },
+    variables: { session_client_id },
   } = ctx;
   if (!id_token) throw new Error('Missing ID token');
   if (!refresh_token) throw new Error('Missing refresh token');
-  if (!session_issuer) throw new Error('Missing issuer');
   if (!session_client_id) throw new Error('Missing client ID');
 
-  const provider = await getIdentityProvider(session_issuer, ctx.variables);
+  const provider = await getIdentityProvider(ctx);
   const response = await postToken(
     session_client_id,
     ctx.variables.session_client_secret_file,
@@ -31,7 +30,7 @@ async function refresh(ctx: Context): Promise<Session | undefined> {
     refresh_token: response.credential.refresh_token ?? refresh_token,
   };
 
-  const expected = { iss: session_issuer, aud: session_client_id };
+  const expected = { iss: provider.issuer, aud: session_client_id };
   await verify(credential.access_token, provider.jwks_uri, expected);
 
   const previous: Claims = JSON.parse(

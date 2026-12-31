@@ -18,9 +18,7 @@ export async function exchange(ctx: Context, next: () => Promise<void>) {
         : undefined;
   const endpoint =
     variables.exchange_endpoint ??
-    (variables.session_issuer &&
-      (await getIdentityProvider(variables.session_issuer, variables))
-        .token_endpoint);
+    (await getIdentityProvider(ctx)).token_endpoint;
   if (!clientId || !subject || !endpoint) {
     throw new Error('Missing token exchange configuration');
   }

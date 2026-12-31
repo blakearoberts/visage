@@ -29,7 +29,7 @@ function provider(t: TestContext, issuer: string) {
   };
   t.mock.method(crypto.subtle, 'verify', async () => true);
   return new Map([
-    [issuer, JSON.stringify({ token_endpoint: issuer + '/token', jwks_uri })],
+    [issuer, JSON.stringify({ issuer, token_endpoint: '/token', jwks_uri })],
     [JSON.stringify([issuer, jwks_uri]), JSON.stringify([key])],
   ]);
 }

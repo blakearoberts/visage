@@ -1,3 +1,5 @@
+import type { Context } from './types.ts';
+
 type IdentityProvider = {
   issuer: string;
   authorization_endpoint: string;
@@ -6,50 +8,68 @@ type IdentityProvider = {
   end_session_endpoint?: string;
 };
 
+function isIdentityProvider(
+  obj: Partial<Record<keyof IdentityProvider, unknown>>,
+  issuer: string,
+): obj is IdentityProvider {
+  const scheme = issuer.match(/^https?:\/\//)?.[0];
+  return (
+    !!scheme &&
+    obj?.issuer === issuer &&
+    typeof obj.authorization_endpoint === 'string' &&
+    obj.authorization_endpoint.startsWith(scheme) &&
+    typeof obj.token_endpoint === 'string' &&
+    obj.token_endpoint.startsWith(scheme) &&
+    typeof obj.jwks_uri === 'string' &&
+    obj.jwks_uri.startsWith(scheme) &&
+    (obj.end_session_endpoint === undefined ||
+      (typeof obj.end_session_endpoint === 'string' &&
+        obj.end_session_endpoint.startsWith(scheme)))
+  );
+}
+
 export async function getIdentityProvider(
-  origin: string,
-  variables?: Readonly<NginxVariables>,
+  ctx: Context,
 ): Promise<IdentityProvider> {
-  if (
-    variables?.session_authorization_endpoint &&
-    variables.session_token_endpoint &&
-    variables.session_jwks_uri
-  ) {
+  const {
+    session_issuer: issuer,
+    session_authorization_endpoint: authorization_endpoint,
+    session_token_endpoint: token_endpoint,
+    session_jwks_uri: jwks_uri,
+    end_session_endpoint,
+  } = ctx.variables;
+  if (!issuer) throw new Error('Missing session issuer');
+
+  if (authorization_endpoint && token_endpoint && jwks_uri) {
     return {
-      issuer: origin,
-      authorization_endpoint: variables.session_authorization_endpoint,
-      token_endpoint: variables.session_token_endpoint,
-      jwks_uri: variables.session_jwks_uri,
-      end_session_endpoint: variables.end_session_endpoint,
+      issuer,
+      authorization_endpoint,
+      token_endpoint,
+      jwks_uri,
+      end_session_endpoint,
     };
   }
-  const cached = ngx.shared.oidc_providers.get(origin);
+
+  const cached = ngx.shared.oidc_providers.get(issuer);
   if (typeof cached === 'string') return JSON.parse(cached);
 
-  const scheme = origin.match(/^https?:\/\//)?.[0];
-  if (!scheme) throw new Error('Invalid OIDC issuer');
-  const response = await ngx.fetch(
-    origin.replace(/\/$/, '') + '/.well-known/openid-configuration',
-  );
+  const disc = issuer.replace(/\/$/, '') + '/.well-known/openid-configuration';
+  const response = await ngx.fetch(disc);
   if (response.status !== 200) throw new Error('OIDC discovery failed');
 
-  const metadata = (await response.json()) as IdentityProvider;
-  if (metadata.issuer !== origin) {
-    throw new Error('Invalid OIDC issuer metadata');
-  }
-
-  const ensure = (url: string) => {
-    if (url?.startsWith(scheme)) return url;
+  const provider = await response.json();
+  if (!isIdentityProvider(provider, issuer)) {
     throw new Error('Invalid OIDC provider metadata');
-  };
-  const provider = {
-    issuer: ensure(metadata.issuer),
-    authorization_endpoint: ensure(metadata.authorization_endpoint),
-    token_endpoint: ensure(metadata.token_endpoint),
-    jwks_uri: ensure(metadata.jwks_uri),
-    end_session_endpoint:
-      metadata.end_session_endpoint && ensure(metadata.end_session_endpoint),
-  };
-  ngx.shared.oidc_providers.set(origin, JSON.stringify(provider));
+  }
+  ngx.shared.oidc_providers.set(
+    issuer,
+    JSON.stringify(provider, [
+      'issuer',
+      'authorization_endpoint',
+      'token_endpoint',
+      'jwks_uri',
+      'end_session_endpoint',
+    ]),
+  );
   return provider;
 }

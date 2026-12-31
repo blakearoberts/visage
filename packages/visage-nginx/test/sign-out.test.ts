@@ -13,7 +13,6 @@ test('logout preserves endpoint parameters and adds the ID token and return URI'
   const respond = t.mock.fn<Context['return']>();
   const variables: NginxVariables = {
     session_cookie_name: 'sess',
-    session_issuer: 'https://issuer',
     end_session_endpoint: 'https://issuer/logout?client=app',
     post_logout_redirect_uri: 'https://app/',
   };

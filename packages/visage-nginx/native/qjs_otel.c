@@ -411,7 +411,10 @@ static ngx_int_t start(ngx_cycle_t *cycle)
 
     const char *url = getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT");
     if (!url || !*url)
-        url = "http://otelcol:4318/v1/traces";
+    {
+        ngx_log_error(NGX_LOG_EMERG, cycle->log, 0, "Missing OTEL_EXPORTER_OTLP_TRACES_ENDPOINT");
+        return NGX_ERROR;
+    }
     if (curl_global_init(CURL_GLOBAL_DEFAULT))
         return NGX_ERROR;
     client = curl_easy_init();

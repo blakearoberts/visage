@@ -20,6 +20,8 @@ services:
       timeout: 1s
       retries: 30
   edge:
+    environment:
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otelcol:4318/v1/traces
     depends_on:
       dex:
         condition: service_healthy

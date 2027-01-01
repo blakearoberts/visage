@@ -253,6 +253,7 @@ test('writeComposeConfig renders base services and custom services', (t) => {
   assert.equal(compose.services.nginx.restart, 'always');
   assert.deepEqual(compose.services.nginx.environment, {
     OTEL_EXPORTER_OTLP_ENDPOINT: 'http://otelcol:4317',
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://otelcol:4318/v1/traces',
     OTEL_SERVICE_NAME: 'nginx',
     OTEL_SERVICE_NAMESPACE: 'render-test',
     CUSTOM_NGINX_SETTING: 'value',

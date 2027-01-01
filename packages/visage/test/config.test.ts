@@ -858,6 +858,7 @@ test('resolveConfig preserves managed service defaults for partial service overr
   ]);
   assert.deepEqual(config.services.nginx.environment, {
     OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector:4317',
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://otelcol:4318/v1/traces',
     OTEL_SERVICE_NAME: 'nginx',
     OTEL_SERVICE_NAMESPACE: 'test-app',
   });

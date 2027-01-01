@@ -1,7 +1,7 @@
 services:
   dex:
     # TODO: Remove the digest pin on the next Dex release (>v2.46.1).
-    image: ghcr.io/dexidp/dex@sha256:95d0bdf941d112a1e26d52b457e99158d6bef0a505106856efc2ab51b75c0dcb
+    image: ghcr.io/dexidp/dex@sha256:07e686cb12d815bd28a3f8fac67c7979258093c644117ef2959829fcfc98fa75
   nginx:
     image: ghcr.io/blakearoberts/visage-nginx:next
   otelcol:

@@ -1,0 +1,4 @@
+[submodule "opentelemetry-proto"]
+	path = packages/visage-nginx/native/opentelemetry-proto
+	url = https://github.com/open-telemetry/opentelemetry-proto.git
+	shallow = true

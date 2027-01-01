@@ -9,7 +9,7 @@ import { clientSecretName, type VisageConfig } from '../config.ts';
 const template = `
 load_module /usr/lib/nginx/modules/ngx_http_js_module.so;
 <%_ if (it.telemetry) { %>
-load_module /usr/lib/nginx/modules/ngx_otel_module.so;
+include /etc/nginx/visage/otel.conf;
 <%_ } %>
 
 js_load_http_native_module modules/qjs_bundle_loader.so as bundle-loader;

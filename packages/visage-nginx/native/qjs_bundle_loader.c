@@ -1,6 +1,6 @@
-#include <quickjs.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <quickjs.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -15,16 +15,19 @@ static JSValue load(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     struct stat st;
     size_t len;
 
-    if (argc != 1 || !JS_IsString(argv[0])) {
+    if (argc != 1 || !JS_IsString(argv[0]))
+    {
         return JS_ThrowTypeError(ctx, "Expected a bundle version");
     }
 
     const char *id = JS_ToCStringLen(ctx, &len, argv[0]);
-    if (!id) {
+    if (!id)
+    {
         return JS_EXCEPTION;
     }
 
-    if (len != VERSION_LEN || strspn(id, "0123456789abcdef") != VERSION_LEN) {
+    if (len != VERSION_LEN || strspn(id, "0123456789abcdef") != VERSION_LEN)
+    {
         JS_FreeCString(ctx, id);
         return JS_ThrowTypeError(ctx, "Invalid bundle version");
     }
@@ -33,10 +36,13 @@ static JSValue load(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     JS_FreeCString(ctx, id);
 
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0) {
-        if (errno == ENOENT) {
+    if (fd < 0)
+    {
+        if (errno == ENOENT)
+        {
             JSValue error = JS_NewError(ctx);
-            if (JS_IsException(error)) {
+            if (JS_IsException(error))
+            {
                 return JS_EXCEPTION;
             }
             JS_SetPropertyStr(ctx, error, "name", JS_NewString(ctx, "BundleNotFoundError"));
@@ -46,31 +52,37 @@ static JSValue load(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
         return JS_ThrowInternalError(ctx, "Cannot open bundle");
     }
 
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) {
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode))
+    {
         close(fd);
         return JS_ThrowInternalError(ctx, "Invalid bundle file");
     }
 
     size_t length = st.st_size;
     char *source = js_malloc(ctx, length + 1);
-    if (!source) {
+    if (!source)
+    {
         close(fd);
         return JS_EXCEPTION;
     }
 
     size_t offset = 0;
-    while (offset < length) {
+    while (offset < length)
+    {
         ssize_t n = read(fd, source + offset, length - offset);
-        if (n < 0 && errno == EINTR) {
+        if (n < 0 && errno == EINTR)
+        {
             continue;
         }
-        if (n <= 0) {
+        if (n <= 0)
+        {
             break;
         }
         offset += n;
     }
     close(fd);
-    if (offset != length) {
+    if (offset != length)
+    {
         js_free(ctx, source);
         return JS_ThrowInternalError(ctx, "Cannot read bundle");
     }
@@ -83,7 +95,8 @@ static JSValue load(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
 static int init(JSContext *ctx, JSModuleDef *module)
 {
     JSValue fn = JS_NewCFunction(ctx, load, "load", 1);
-    if (JS_IsException(fn)) {
+    if (JS_IsException(fn))
+    {
         return -1;
     }
     return JS_SetModuleExport(ctx, module, "load", fn);
@@ -92,7 +105,8 @@ static int init(JSContext *ctx, JSModuleDef *module)
 JSModuleDef *js_init_module(JSContext *ctx, const char *name)
 {
     JSModuleDef *module = JS_NewCModule(ctx, name, init);
-    if (!module || JS_AddModuleExport(ctx, module, "load") < 0) {
+    if (!module || JS_AddModuleExport(ctx, module, "load") < 0)
+    {
         return NULL;
     }
     return module;

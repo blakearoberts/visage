@@ -1,3 +1,5 @@
+import { active, attach, detach } from './trace/context.ts';
+import { extract } from './trace/propagation.ts';
 import type { Context, Middleware } from './types.ts';
 
 function commit(ctx: Context) {
@@ -29,11 +31,14 @@ export function use(...middleware: Middleware[]) {
       (next, step) => () => step(ctx, next),
       async () => commit(ctx),
     );
+    const previous = attach(extract(active(), request));
     try {
       await next();
     } catch (e) {
       ctx.error(String(e));
       return ctx.return(502);
+    } finally {
+      detach(previous);
     }
   };
 }

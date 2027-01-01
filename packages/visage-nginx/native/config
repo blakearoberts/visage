@@ -1,0 +1,12 @@
+ngx_module_type=CORE
+ngx_module_name=qjs_otel
+ngx_module_srcs="$ngx_addon_dir/qjs_otel.c"
+ngx_module_incs="$ngx_addon_dir/dist"
+ngx_module_deps="$ngx_addon_dir/dist/quickjs.h"
+for name in common resource trace; do
+    binding="$ngx_addon_dir/dist/opentelemetry/proto/$name/v1/$name.pb-c"
+    ngx_module_srcs="$ngx_module_srcs $binding.c"
+    ngx_module_deps="$ngx_module_deps $binding.h"
+done
+ngx_module_libs="$(curl-config --libs) $(pkg-config --libs libprotobuf-c)"
+. auto/module

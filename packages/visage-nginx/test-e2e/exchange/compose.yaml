@@ -1,8 +1,16 @@
 services:
+  otelcol:
+    extends:
+      file: ../../../visage/docker-compose.images.yml
+      service: otelcol
+    volumes:
+      - ./otelcol.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - ../../test-results/${COMPOSE_PROJECT_NAME}/traces.json:/tmp/traces.json
   dex:
+    extends:
+      file: ../../../visage/docker-compose.images.yml
+      service: dex
     ports: ['127.0.0.1::5556']
-    # v2.46.1 timed out during repeated refreshes in the multi-upstream test.
-    image: ghcr.io/dexidp/dex@sha256:95d0bdf941d112a1e26d52b457e99158d6bef0a505106856efc2ab51b75c0dcb
     command: [dex, serve, /etc/dex/test.yaml]
     volumes:
       - ./dex.yaml:/etc/dex/test.yaml:ro

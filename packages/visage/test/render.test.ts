@@ -817,10 +817,7 @@ test('writeNginxAssets renders upstreams, auth, redirects, and headers', (t) => 
 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
   assert.match(nginx, /events \{\}/);
-  assert.match(
-    nginx,
-    /load_module \/usr\/lib\/nginx\/modules\/ngx_otel_module\.so;/,
-  );
+  assert.match(nginx, /include \/etc\/nginx\/visage\/otel\.conf;/);
   assert.match(nginx, /include http\.d\/otel\.conf;/);
   assert.match(nginx, /listen 9443 ssl;/);
   assert.match(nginx, /server_name app\.local\.test;/);
@@ -951,7 +948,7 @@ test('writeNginxAssets omits OpenTelemetry config when telemetry is disabled', (
   writeNginxAssets(config);
 
   const nginx = readGeneratedNginx(config, 'nginx.conf');
-  assert.doesNotMatch(nginx, /ngx_otel_module/);
+  assert.doesNotMatch(nginx, /include \/etc\/nginx\/visage\/otel\.conf;/);
   assert.doesNotMatch(nginx, /include http\.d\/otel\.conf;/);
   assert.doesNotMatch(nginx, /otel_span_name/);
   assert.doesNotMatch(nginx, /otel_span_attr/);
@@ -1558,7 +1555,10 @@ test('writeNginxAssets enables instrumentation for telemetry options', (t) => {
     const config = resolvedConfig(t, { telemetry });
     writeNginxAssets(config);
     const nginx = readGeneratedNginx(config, 'nginx.conf');
-    assert.equal(nginx.includes('ngx_otel_module.so'), enabled);
+    assert.equal(
+      nginx.includes('include /etc/nginx/visage/otel.conf;'),
+      enabled,
+    );
   }
 });
 

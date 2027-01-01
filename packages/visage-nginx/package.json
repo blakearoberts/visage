@@ -12,6 +12,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "prepare": "if [ -d native ]; then git submodule update --init -- native/opentelemetry-proto; fi",
     "typecheck": "tsc",
     "test": "node --test test/*.test.ts",
     "test:e2e": "node --test test-e2e/*.test.ts"

@@ -1,6 +1,10 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "paths": {
+      "bundle-loader": ["./src/bundle-loader.d.ts"],
+      "otel": ["./src/otel.d.ts"]
+    },
     "types": ["node", "njs-types/ngx_http_js_module"]
   },
   "include": ["src/**/*.ts", "test/**/*.ts", "test-e2e/**/*.ts"]

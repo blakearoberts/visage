@@ -136,7 +136,15 @@ processors:
           - delete_key(span.attributes, "http.status_code")
 
 connectors:
-  span_metrics:
+  routing:
+    table:
+      - context: span
+        condition: span.kind == SPAN_KIND_SERVER and span.attributes["http.request.method"] != nil
+        pipelines: [traces/server]
+      - context: span
+        condition: span.kind == SPAN_KIND_CLIENT and span.attributes["http.request.method"] != nil
+        pipelines: [traces/client]
+  span_metrics/server: &http_request
     metrics_flush_interval: 10s
     namespace: http.server.request
     histogram:
@@ -170,6 +178,9 @@ connectors:
       - name: server.port
       - name: service.peer.name
     exclude_dimensions: [span.name, span.kind, status.code]
+  span_metrics/client:
+    <<: *http_request
+    namespace: http.client.request
 
 exporters:
   otlp_grpc:
@@ -187,9 +198,15 @@ service:
       receivers: [otlp]
       processors:
         [transform/redaction, transform/nginx_http_server_spans, batch]
-      exporters: [otlp_grpc, span_metrics]
+      exporters: [otlp_grpc, routing]
+    traces/server:
+      receivers: [routing]
+      exporters: [span_metrics/server]
+    traces/client:
+      receivers: [routing]
+      exporters: [span_metrics/client]
     metrics:
-      receivers: [otlp, span_metrics]
+      receivers: [otlp, span_metrics/server, span_metrics/client]
       processors: [batch]
       exporters: [otlp_grpc]
     logs:

@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createPublicKey, verify, type webcrypto } from 'node:crypto';
 import {
+  chmodSync,
   closeSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readFileSync,
   rmSync,
+  unlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +25,9 @@ describe('sessions and exchange', () => {
     VISAGE_COOKIE_SECRET: Buffer.alloc(32).toString('base64url'),
   };
 
+  const output = join(import.meta.dirname, '..', 'test-results');
+  const results = join(output, env.COMPOSE_PROJECT_NAME);
+  const traces = join(results, 'traces.json');
   const connections: string[] = [];
 
   function curl(...args: string[]) {
@@ -78,10 +84,10 @@ describe('sessions and exchange', () => {
     temp = mkdtempSync(join(tmpdir(), 'visage-nginx-'));
     cookieFile = join(temp, 'session');
 
-    const output = join(import.meta.dirname, '..', 'test-results');
     rmSync(output, { recursive: true, force: true });
-    const results = join(output, env.COMPOSE_PROJECT_NAME);
-    mkdirSync(results, { recursive: true });
+    mkdirSync(results, { recursive: true, mode: 0o700 });
+    writeFileSync(traces, '');
+    chmodSync(traces, 0o666);
     log = openSync(join(results, 'compose.log'), 'w');
 
     execFileSync('docker', ['compose', 'up', '--build', '--detach'], {
@@ -102,6 +108,7 @@ describe('sessions and exchange', () => {
       });
     } finally {
       closeSync(log);
+      unlinkSync(traces);
     }
   });
 
@@ -189,6 +196,50 @@ describe('sessions and exchange', () => {
       const token = claims(authorization);
       assert.deepEqual([...token.aud].sort(), [edge, audience].sort());
     }
+  });
+
+  test('exports the token exchange as a child of the edge request', async (t) => {
+    const traceId = '123456789abcdef0123456789abcdef0';
+    const parent = '0123456789abcdef';
+    curl(
+      '--cookie',
+      cookieFile,
+      '--header',
+      `traceparent: 00-${traceId}-${parent}-01`,
+      edge + '/resource',
+    );
+
+    type Span = {
+      traceId: string;
+      spanId: string;
+      parentSpanId: string;
+      kind: number;
+      name: string;
+    };
+    await t.waitFor(
+      () => {
+        const spans: Span[] = [];
+        for (const line of readFileSync(traces, 'utf8').trim().split('\n')) {
+          for (const resource of JSON.parse(line).resourceSpans) {
+            for (const scope of resource.scopeSpans) spans.push(...scope.spans);
+          }
+        }
+        const trace = spans
+          .filter((span) => span.traceId === traceId)
+          .sort((a, b) => a.kind - b.kind);
+        assert.partialDeepStrictEqual(
+          { length: trace.length, trace },
+          {
+            length: 2,
+            trace: [
+              { kind: 2, name: 'GET /', parentSpanId: parent },
+              { kind: 3, name: 'POST', parentSpanId: trace[0]?.spanId },
+            ],
+          },
+        );
+      },
+      { interval: 5 },
+    );
   });
 
   /** @see [Requirement 23](../README.md#req-23) */

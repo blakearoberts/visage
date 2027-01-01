@@ -11,26 +11,21 @@ RUN npm --prefix /workspace run build --workspace packages/visage-nginx
 FROM nginx:1.31.11-alpine AS base
 
 FROM base AS loader
-RUN set -eux; \
-    apk add --no-cache gcc musl-dev; \
-    pkg="https://raw.githubusercontent.com/nginx/pkg-oss/${NGINX_VERSION}-${PKG_RELEASE}"; \
-    commit="$(curl -fsSL "$pkg/contrib/src/quickjs/version" | awk '$1 == "QUICKJS_GITHASH" {print $3}')"; \
-    echo "$commit" | grep -Eq '^[0-9a-f]{40}$'; \
-    curl -fsSL "https://raw.githubusercontent.com/bellard/quickjs/$commit/quickjs.h" -o quickjs.h
-COPY packages/visage-nginx/native/qjs_bundle_loader.c /
-RUN gcc -O2 -Wall -fPIC -shared -I. -o qjs_bundle_loader.so qjs_bundle_loader.c
+RUN apk add --no-cache gcc musl-dev make pkgconf curl-dev pcre2-dev zlib-dev protobuf-c-dev protobuf-c-compiler protoc
+WORKDIR /native
+COPY packages/visage-nginx/native/Makefile packages/visage-nginx/native/config ./
+RUN make configure
+COPY packages/visage-nginx/native/opentelemetry-proto/opentelemetry/ ./opentelemetry-proto/opentelemetry/
+RUN make headers
+COPY packages/visage-nginx/native/*.c ./
+RUN make
 
 FROM base
 
 ENV NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx/http.d
 
-COPY --from=build /workspace/packages/visage-nginx/dist/ /etc/nginx/visage/
-COPY packages/visage-nginx/nginx/edge.conf /etc/nginx/visage/edge.conf
-COPY packages/visage-nginx/nginx/session.conf /etc/nginx/visage/session.conf
-COPY packages/visage-nginx/nginx/health.conf /etc/nginx/conf.d/health.conf
-COPY packages/visage-nginx/nginx/otel.conf.template /etc/nginx/templates/otel.conf.template
-
 RUN set -eux; \
+    apk add --no-cache protobuf-c; \
     rm /etc/nginx/conf.d/default.conf; \
     alpine_version="$(cut -d. -f1,2 /etc/alpine-release)"; \
     apk add --no-cache \
@@ -38,7 +33,13 @@ RUN set -eux; \
       "nginx-module-otel~${NGINX_VERSION}"; \
     mkdir -p "$NGINX_ENVSUBST_OUTPUT_DIR"
 
-COPY --from=loader /qjs_bundle_loader.so /usr/lib/nginx/modules/qjs_bundle_loader.so
+COPY --from=build /workspace/packages/visage-nginx/dist/ /etc/nginx/visage/
+COPY packages/visage-nginx/nginx/edge.conf /etc/nginx/visage/edge.conf
+COPY packages/visage-nginx/nginx/otel.conf /etc/nginx/visage/otel.conf
+COPY packages/visage-nginx/nginx/session.conf /etc/nginx/visage/session.conf
+COPY packages/visage-nginx/nginx/health.conf /etc/nginx/conf.d/health.conf
+COPY packages/visage-nginx/nginx/otel.conf.template /etc/nginx/templates/otel.conf.template
+COPY --from=loader /native/dist/*.so /usr/lib/nginx/modules/
 
 HEALTHCHECK --interval=1s --timeout=1s \
     CMD ["curl", "--fail", "--silent", "--show-error", "http://localhost"]

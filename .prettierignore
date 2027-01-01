@@ -3,4 +3,5 @@
 dist
 examples/telemetry/otel-lgtm/dashboards
 node_modules
+packages/visage-nginx/native/opentelemetry-proto
 test-results

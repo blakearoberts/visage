@@ -1,3 +1,5 @@
+js_import telemetry from /etc/nginx/visage/telemetry.js;
+
 otel_exporter {
     endpoint ${OTEL_EXPORTER_OTLP_ENDPOINT};
 }

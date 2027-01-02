@@ -21,7 +21,7 @@ services:
       retries: 30
   edge:
     environment:
-      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otelcol:4318/v1/traces
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otelcol:4317
     depends_on:
       dex:
         condition: service_healthy

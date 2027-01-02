@@ -11,13 +11,13 @@ RUN npm --prefix /workspace run build --workspace packages/visage-nginx
 FROM nginx:1.31.11-alpine AS base
 
 FROM base AS loader
-RUN apk add --no-cache gcc musl-dev make pkgconf curl-dev pcre2-dev zlib-dev protobuf-c-dev protobuf-c-compiler protoc
+RUN apk add --no-cache g++ musl-dev make pkgconf grpc-dev pcre2-dev zlib-dev protobuf-dev protoc
 WORKDIR /native
-COPY packages/visage-nginx/native/Makefile packages/visage-nginx/native/config ./
+COPY packages/visage-nginx/native/Makefile packages/visage-nginx/native/config* ./
 RUN make configure
 COPY packages/visage-nginx/native/opentelemetry-proto/opentelemetry/ ./opentelemetry-proto/opentelemetry/
 RUN make headers
-COPY packages/visage-nginx/native/*.c ./
+COPY packages/visage-nginx/native/*.c packages/visage-nginx/native/*.cpp packages/visage-nginx/native/*.h ./
 RUN make
 
 FROM base
@@ -25,7 +25,6 @@ FROM base
 ENV NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx/http.d
 
 RUN set -eux; \
-    apk add --no-cache protobuf-c; \
     rm /etc/nginx/conf.d/default.conf; \
     alpine_version="$(cut -d. -f1,2 /etc/alpine-release)"; \
     apk add --no-cache \

@@ -237,7 +237,6 @@ const BaseServiceNginx = {
   user: `${process.getuid?.() ?? 101}:${process.getgid?.() ?? 101}`,
   environment: {
     OTEL_EXPORTER_OTLP_ENDPOINT: 'http://otelcol:4317',
-    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://otelcol:4318/v1/traces',
     OTEL_SERVICE_NAME: 'nginx',
   },
   mounts: {
